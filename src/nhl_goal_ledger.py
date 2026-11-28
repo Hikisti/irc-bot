@@ -209,8 +209,9 @@ class NHLGoalLedgerMixin:
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} is still listed after "
                       f"{self.INSERTED_GOAL_HOLD_POLLS} poll(s) on hold, announcing it")
                 record.pop(held_key, None)
-            new.append(plays[0])
-            record[key] = self._new_record(ids, None if seed else self._posted_info(pbp, plays[0]))
+            entry = self._entry_to_announce(plays)
+            new.append(entry)
+            record[key] = self._new_record(ids, None if seed else self._posted_info(pbp, entry))
 
         # A feed with no plays at all, or with no goals while two or more announced
         # ones are missing, looks like a broken response, not a run of disallowed
@@ -253,6 +254,14 @@ class NHLGoalLedgerMixin:
         if period.get("periodType") == "SO" or not isinstance(period.get("number"), int) or seconds is None:
             return None
         return period["number"], seconds
+
+    def _entry_to_announce(self, plays):
+        """Which of a new goal's entries at one running score to announce: the one with the latest period and
+        clock, the first listed on a tie or when none has a clock. In every doubly listed goal the probes saw
+        (four, to 2026-11-27) the entry with the earlier clock was the one the feed removed, and twice the bot
+        had announced it, naming a scorer the goal never had (#95, #99)."""
+        timed = [play for play in plays if self._goal_moment(play) is not None]
+        return max(timed, key=self._goal_moment) if timed else plays[0]
 
     def _listed_before_known(self, announced, goal, by_key) -> bool:
         """Whether this goal's period and clock come before those of a goal known when the poll began (announced

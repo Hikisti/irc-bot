@@ -845,3 +845,66 @@ class TestGoalListedBeforeKnownGoals:
         self._run(nhl_command, feeds)
         assert ("NHL: game 1: goal (team 10, 2-0) as event [101] is still listed after 6 poll(s) on hold, "
                 "announcing it") in capsys.readouterr().out
+
+
+class TestEntryToAnnounce:
+    """Issue #99 (2026-11-27, Columbus - Detroit): one goal was listed twice at 0-2 in the poll that first saw it,
+    Johansson 04:18 and DeBrincat 04:36. The first listed (04:18) was announced; the feed removed it 40 s later
+    and the official scorer is DeBrincat. In all four doubly listed goals the probes saw, the entry with the
+    earlier clock was the one removed."""
+
+    HOME, AWAY = TestRetraction.HOME, TestRetraction.AWAY
+    _pbp, _goal, _run = TestRetraction._pbp, TestRetraction._goal, TestRetraction._run
+    _retractions, _goals = TestRetraction._retractions, TestRetraction._goals
+
+    def _entries(self):
+        first = self._goal(301, team=self.AWAY, home=0, away=1, scorer=1, period_number=1, time_in_period="11:51")
+        johansson = self._goal(798, team=self.AWAY, home=0, away=2, scorer=2, period_number=3, time_in_period="04:18")
+        debrincat = lambda away: self._goal(800, team=self.AWAY, home=0, away=away, scorer=3,  # noqa: E731
+                                            period_number=3, time_in_period="04:36")
+        return first, johansson, debrincat
+
+    def _night(self):
+        """The feeds as the bot saw them: both entries new in one poll, then event 800 briefly at 0-3 while 798
+        was still at 0-2, then 800 alone at 0-2."""
+        first, johansson, debrincat = self._entries()
+        return ([self._pbp(first), self._pbp(first, johansson, debrincat(2)), self._pbp(first, johansson, debrincat(3))]
+                + [self._pbp(first, debrincat(2))] * 10)
+
+    def test_the_night_as_it_happened_names_the_entry_that_stayed(self, nhl_command):
+        lines = self._run(nhl_command, self._night())
+        goals = self._goals(lines)
+        assert len(goals) == 2 and self._retractions(lines) == []
+        assert "04:36 3rd" in goals[1] and "P3 X" in goals[1] and "P2 X" not in goals[1]
+
+    def test_the_order_the_feed_lists_them_in_does_not_matter(self, nhl_command):
+        first, johansson, debrincat = self._entries()
+        lines = self._run(nhl_command, [self._pbp(first), self._pbp(first, debrincat(2), johansson)])
+        assert len(self._goals(lines)) == 2 and "P3 X" in self._goals(lines)[1]
+
+    def test_what_was_posted_is_the_entry_announced(self, nhl_command):
+        first, johansson, debrincat = self._entries()
+        record = nhl_command._resolve_goals(self._pbp(first, johansson, debrincat(2)), {})[2]
+        posted = record[("score", self.AWAY, 0, 2)]
+        assert posted["posted"]["scorer"] == 3 and posted["posted"]["clock"] == "04:36"
+        assert posted["ids"] == [798, 800]
+
+    # -- the rule on its own ------------------------------------------------
+
+    def test_the_latest_period_and_clock_wins(self, nhl_command):
+        a = goal_play(event_id=1, period_number=2, time_in_period="18:00")
+        b = goal_play(event_id=2, period_number=3, time_in_period="01:00")
+        c = goal_play(event_id=3, period_number=3, time_in_period="00:59")
+        assert nhl_command._entry_to_announce([a, b, c]) is b
+
+    def test_a_tie_keeps_the_first_listed(self, nhl_command):
+        a, b = goal_play(event_id=1, time_in_period="04:31"), goal_play(event_id=2, time_in_period="04:31")
+        assert nhl_command._entry_to_announce([a, b]) is a
+
+    def test_an_entry_without_a_clock_is_not_chosen_over_one_with(self, nhl_command):
+        a, b = goal_play(event_id=1, time_in_period=None), goal_play(event_id=2, time_in_period="04:31")
+        assert nhl_command._entry_to_announce([a, b]) is b
+
+    def test_with_no_clock_at_all_the_first_listed(self, nhl_command):
+        a, b = goal_play(event_id=1, time_in_period=None), goal_play(event_id=2, time_in_period="")
+        assert nhl_command._entry_to_announce([a, b]) is a
