@@ -143,7 +143,7 @@ def _parse_sent(ts, channel, text):
         shootout = m["so_h"] is not None
         return {**base, "kind": "goal", **_game(m), "clock": m["clock"], "period": "SO" if shootout else m["period"],
                 "shootout": (int(m["so_h"]), int(m["so_a"])) if shootout else None,
-                "scorer": re.split(r" \(", rest, maxsplit=1)[0], "assists": "(assists:" in rest,
+                "team": m["team"], "scorer": re.split(r" \(", rest, maxsplit=1)[0], "assists": "(assists:" in rest,
                 "tags": [t for t in re.findall(r"\(([^()]*)\)", rest) if not t.startswith("assists:")]}
     m = NOGOAL_OLD.match(text) or NOGOAL_NEW.match(text)
     if m:

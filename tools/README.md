@@ -44,6 +44,25 @@ chat and addresses: keep it in `tools/logs/` (ignored by git), never commit or p
 (`tests/test_journal_report.py` includes round trips through the bot's own message builders, so a
 reworded message breaks a test there.)
 
+### `goal_check.py` - the night's GOAL lines against the official play-by-play
+
+Run on the Mac by the `/post-game` skill. Goal lines are never corrected after posting, so this
+measures how often one ends up wrong instead of finding it by hand in the goal probe's log. It takes
+the NHL `GOAL:` lines that stood (a `NO GOAL:` line takes its goal back) from a fetched journal,
+fetches each game's play-by-play as it is now, and lists every posted goal whose scorer or clock
+(more than 2 s) differs from the official one, posted goals with no official match, and official
+goals never posted (a goal before the tracker started is one too), then a count line.
+
+    .venv/bin/python tools/goal_check.py tools/logs/journal_NAME.log --year 2026
+
+A posted goal is matched by team and running score, else by team, period and clock within 60 s (a
+disallowed goal renumbers the later ones). Shootout goals are left out; Liiga lines are left out
+because their teams match no NHL game. It parses the journal through `journal_report.py` and builds
+the official side with the bot's own team names, period labels and player names
+(`_all_real_goals`, `_team_name`, `_period_label`, `_resolve_player_name`), and fetches with
+`_fetch_scores`, `_fetch_play_by_play` and `_fetch_concurrently`, so those are its contract too.
+The journal's times are taken as UTC. Its output holds only team and player names.
+
 ### `feed_contract.py` - a daily check of the feeds' shape
 
 Not a probe either: one pass, no loop. It fetches yesterday's NHL schedule, score games and one finished

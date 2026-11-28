@@ -38,16 +38,23 @@ Then check each night in turn.
    date>` (score, and `gameOutcome.lastPeriodType` for OT/SO). Liiga: the games list for the day (the
    tracker's own feed, `src/liiga_command.py` `BASE_URL`). Check the score, the `(OT)`/`(SO)` mark,
    exactly one FINAL per game per channel, and the attendance figure if present.
-4. **The raw journal, not only the report.** Read the GOAL/NO GOAL/FINAL lines and the bot's own
+4. **Every NHL GOAL line against the official play-by-play.**
+   `.venv/bin/python tools/goal_check.py tools/logs/journal_NAME.log --year <year>`. It lists each
+   posted goal whose scorer or clock differs from the official one, goals with no official match and
+   official goals never posted, then a count line. Goal lines are never corrected after posting, so a
+   difference is expected now and then; look up each scorer difference in the probe log (step 6) to
+   tell a later feed correction from a wrong pick by the bot (a doubly listed goal, an entry the feed
+   removed).
+5. **The raw journal, not only the report.** Read the GOAL/NO GOAL/FINAL lines and the bot's own
    `NHL:`/`Liiga:` decision lines around anything unusual: a retraction, a late FINAL, a restart
    (`CONNECTED`/`DISCONNECTED`), an error. Times are UTC.
-5. **The probe/sampler log, if fetched.** Pick tonight's run by its start line (`goal probe start,
+6. **The probe/sampler log, if fetched.** Pick tonight's run by its start line (`goal probe start,
    slate <date>`), and compare its goal timeline with what the bot posted: re-keyed or double-listed
    goals, goals that left and came back, challenge stoppages and how late they appeared. On a day
    the daily timer should have started one (10+ NHL / 5+ Liiga games) and the log has no run for the
    day, ask Heikki for the timer's journal (the command is in DEPLOY.md, "The probes start
    themselves") to see what it planned.
-6. **Open issues waiting for live evidence.** `gh issue list --state open`, then read each one whose
+7. **Open issues waiting for live evidence.** `gh issue list --state open`, then read each one whose
    Status says "open until ..." and grep the journal for the line it names (for wording, see the fix
    commit: `git log --grep="#N"`). Typical: a `took the game back from final` line (#73), `the score
    changed between the first FINAL poll` (#70), `retrying once` (#45), a retraction that waited for
@@ -56,6 +63,7 @@ Then check each night in turn.
 ## The report to Heikki
 
 - One line per game: teams, the FINAL as posted, the official result, OK or the difference.
+- The goal check's count line, and each scorer difference with its cause where the probe log shows it.
 - Anomalies, each with a short UTC timeline (no nicks, hosts or addresses).
 - Per waiting issue: seen / not seen tonight, with the evidence line(s).
 - Then the drafted GitHub changes: evidence comments, rewritten `## Status` sections, closings, and

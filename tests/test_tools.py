@@ -11,6 +11,7 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
 import auto_fetch  # noqa: E402
+import goal_check  # noqa: E402
 import goal_probe  # noqa: E402
 import liiga_sampler  # noqa: E402
 import pre_push  # noqa: E402
@@ -951,3 +952,144 @@ class TestAutoFetch:
     def test_a_readable_morning_does_not_wait(self, monkeypatch, tmp_path):
         self._main(monkeypatch, tmp_path, {}, self._at(27, 7, 30))
         assert self.waits == []
+
+
+class TestGoalCheck:
+    """tools/goal_check.py: posted GOAL lines against the official play-by-play (#100)."""
+
+    HOME, AWAY = "Carolina Hurricanes", "Florida Panthers"
+
+    def _journal(self, *messages, day=27):
+        return [f"Nov {day} 22:{i:02d}:00 host python3[1]: > PRIVMSG #nhl.fi :{m}" for i, m in enumerate(messages)]
+
+    def _goal_line(self, h, a, clock, period, team, scorer):
+        return f"GOAL: {self.HOME} {h}-{a} {self.AWAY} {clock} {period} | {team} \u2014 {scorer} (assists: Y Z)"
+
+    def _entries(self, *messages):
+        from journal_report import parse_journal
+        return parse_journal(self._journal(*messages), 2026)
+
+    def _official(self, h, a, clock, period, team, scorer):
+        return {"team": team, "h": h, "a": a, "clock": clock, "period": period, "scorer": scorer}
+
+    def _posted(self, h, a, clock, period, team, scorer):
+        return {"team": team, "h": h, "a": a, "clock": clock, "period": period, "scorer": scorer}
+
+    # -- which lines stood -------------------------------------------------------------------
+
+    def test_a_no_goal_line_takes_back_its_goal(self):
+        entries = self._entries(
+            self._goal_line(0, 1, "11:51", "1st", self.AWAY, "A B"),
+            self._goal_line(0, 2, "04:18", "3rd", self.AWAY, "C D"),
+            f"NO GOAL: {self.HOME} 0-1 {self.AWAY} 04:18 3rd | C D ({self.AWAY}) was disallowed (offside challenge)")
+        goals = goal_check.posted_goals(entries)[("#nhl.fi", self.HOME, self.AWAY)]
+        assert [g["scorer"] for g in goals] == ["A B"] and goals[0]["team"] == self.AWAY
+
+    def test_shootout_goals_are_left_out(self):
+        entries = self._entries(f"GOAL: {self.HOME} 2-2 {self.AWAY} SO 0-1 | {self.AWAY} \u2014 E F")
+        assert goal_check.posted_goals(entries) == {}
+
+    # -- the comparison ------------------------------------------------------------------------
+
+    def test_a_right_line_is_ok_and_a_second_or_two_off_still_is(self):
+        rows, never = goal_check.compare([self._posted(0, 2, "04:36", "3rd", self.AWAY, "C D")],
+                                         [self._official(0, 2, "04:38", "3rd", self.AWAY, "C D")])
+        assert [r[0] for r in rows] == ["ok"] and never == []
+
+    def test_the_2026_11_27_line_differs_in_scorer_and_clock(self):
+        rows, _ = goal_check.compare([self._posted(0, 2, "04:18", "3rd", self.AWAY, "Albert Johansson")],
+                                     [self._official(0, 2, "04:37", "3rd", self.AWAY, "Alex DeBrincat")])
+        assert rows[0][0] == "scorer+clock"
+
+    def test_a_clock_off_by_more_than_the_tolerance_differs(self):
+        rows, _ = goal_check.compare([self._posted(4, 3, "15:58", "3rd", self.HOME, "G H")],
+                                     [self._official(4, 3, "16:02", "3rd", self.HOME, "G H")])
+        assert rows[0][0] == "clock"
+
+    def test_a_renumbered_goal_is_matched_by_team_period_and_clock(self):
+        # posted at 0-3 before an earlier goal was disallowed; officially it is 0-2
+        rows, never = goal_check.compare([self._posted(0, 3, "10:00", "2nd", self.AWAY, "C D")],
+                                         [self._official(0, 2, "10:01", "2nd", self.AWAY, "C D")])
+        assert rows[0][0] == "ok" and never == []
+
+    def test_no_match_and_never_posted_are_both_reported(self):
+        rows, never = goal_check.compare([self._posted(0, 3, "10:00", "2nd", self.AWAY, "C D")],
+                                         [self._official(0, 2, "12:00", "2nd", self.AWAY, "C D"),
+                                          self._official(1, 2, "13:00", "2nd", self.HOME, "G H")])
+        assert rows[0][0] == "unmatched" and rows[0][2] is None and len(never) == 2
+
+    def test_each_official_goal_matches_one_posted_goal_only(self):
+        posted = [self._posted(0, 1, "05:00", "1st", self.AWAY, "C D"), self._posted(0, 1, "05:00", "1st", self.AWAY, "C D")]
+        rows, _ = goal_check.compare(posted, [self._official(0, 1, "05:00", "1st", self.AWAY, "C D")])
+        assert [r[0] for r in rows] == ["ok", "unmatched"]
+
+    # -- the official side, as the bot writes it ----------------------------------------------------
+
+    def _pbp(self, *plays):
+        from tests.nhl_test_helpers import make_pbp, roster_spot
+        return make_pbp(plays=list(plays), roster=[roster_spot(1, "Alex", "DeBrincat"), roster_spot(2, "Al", "Jo")])
+
+    def test_official_goals_use_the_bots_team_names_period_labels_and_names(self):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play
+        pbp = self._pbp(goal_play(event_id=8, period_number=3, time_in_period="04:37", scoring_player_id=1,
+                                  event_owner_team_id=20, home_score=0, away_score=2),
+                        goal_play(event_id=9, period_number=5, period_type="SO", scoring_player_id=2,
+                                  event_owner_team_id=10, home_score=0, away_score=2))
+        assert goal_check.official_goals(NHLCommand(), pbp) == [
+            {"team": self.AWAY, "h": 0, "a": 2, "period": "3rd", "clock": "04:37", "scorer": "Alex DeBrincat"}]
+
+    # -- the fetching and the report --------------------------------------------------------------
+
+    def test_check_matches_games_by_team_names_and_counts_failed_fetches(self):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play
+        pbp = self._pbp(goal_play(event_id=8, period_number=3, time_in_period="04:37", scoring_player_id=1,
+                                  event_owner_team_id=20, home_score=0, away_score=2))
+        command = NHLCommand()
+        dates = []
+        command._fetch_scores = lambda date: dates.append(date) or {1: {}, 2: {}}
+        command._fetch_concurrently = lambda ids, fn: {1: pbp, 2: None}
+        entries = self._entries(self._goal_line(0, 2, "04:18", "3rd", self.AWAY, "Al Jo"),
+                                "GOAL: Lukko 1-0 Jukurit 00:38 1st | Lukko \u2014 Felix Robert")
+        results, unfetched = goal_check.check(entries, command)
+        assert dates == ["2026-11-27"] and unfetched == 1
+        assert list(results) == [("#nhl.fi", self.HOME, self.AWAY)]  # the Liiga line is left out
+        text = goal_check.render(results, unfetched)
+        assert "scorer+clock: posted 0-2 04:18 3rd Al Jo; official 0-2 04:37 3rd Alex DeBrincat" in text
+        assert "1 game(s) whose play-by-play could not be fetched" in text
+        assert text.endswith("Summary: 1 goal(s) posted in 1 game(s): 0 as official, 1 scorer differs, 1 clock "
+                             "differs, 0 no official match; 0 official goal(s) never posted\n")
+
+    def test_a_goal_after_midnight_utc_is_on_the_previous_eastern_date(self):
+        entries = self._entries(self._goal_line(0, 1, "01:00", "1st", self.AWAY, "A B"))
+        entries[0]["ts"] = datetime.datetime(2026, 11, 28, 3, 0)
+        assert goal_check.eastern_dates(entries) == [datetime.date(2026, 11, 27)]
+
+    def test_main_needs_one_journal(self, capsys):
+        assert goal_check.main([]) == 2 and "usage:" in capsys.readouterr().err
+
+    def test_the_report_lists_no_match_and_never_posted(self):
+        posted = self._posted(0, 3, "10:00", "2nd", self.AWAY, "C D")
+        never = self._official(1, 2, "13:00", "2nd", self.HOME, "G H")
+        right = self._posted(0, 1, "05:00", "1st", self.AWAY, "Right One")
+        rows = [("ok", right, right), ("unmatched", posted, None)]
+        text = goal_check.render({("#nhl.fi", self.HOME, self.AWAY): (rows, [never])})
+        assert "Right One" not in text and "2 goal(s) posted in 1 game(s): 1 as official" in text
+        assert f"no official match: 0-3 10:00 2nd C D ({self.AWAY})" in text
+        assert f"never posted: 1-2 13:00 2nd G H ({self.HOME})" in text
+        assert "1 no official match; 1 official goal(s) never posted" in text
+
+    def test_a_clock_that_cannot_be_read_differs_and_is_never_matched_nearby(self):
+        assert goal_check.clock_seconds("soon") is None and goal_check.clock_seconds(None) is None
+        rows, _ = goal_check.compare([self._posted(0, 1, None, "1st", self.AWAY, "C D")],
+                                     [self._official(0, 1, "05:00", "1st", self.AWAY, "C D")])
+        assert rows[0][0] == "clock"
+
+    def test_main_reads_the_journal_with_its_year(self, monkeypatch, tmp_path, capsys):
+        path = tmp_path / "journal.log"
+        path.write_text("\n".join(self._journal(self._goal_line(0, 1, "05:00", "1st", self.AWAY, "C D"))) + "\n")
+        seen = []
+        monkeypatch.setattr(goal_check, "check", lambda entries, command: seen.append(entries) or ({}, 0))
+        assert goal_check.main([str(path), "--year", "2025"]) == 0
+        assert seen[0][0]["ts"].year == 2025 and "Summary: 0 goal(s) posted" in capsys.readouterr().out
