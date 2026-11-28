@@ -867,8 +867,13 @@ class TestAutoFetch:
         monkeypatch.setattr(auto_fetch, "LOG_DIR", str(tmp_path))
         monkeypatch.setattr(auto_fetch, "starts_on", lambda night, liiga, nhl: schedules.get(night, ([], [])))
         calls = []
-        code = auto_fetch.main([], now=now, run=lambda cmd: calls.append(cmd) or type("R", (), {"returncode": 0})())
+        code = auto_fetch.main([], now=now, run=lambda cmd: calls.append(cmd) or type("R", (), {"returncode": 0})(),
+                               sleep=self.waits.append)
         return code, calls
+
+    @pytest.fixture(autouse=True)
+    def _no_real_waits(self):
+        self.waits = []
 
     def test_a_journal_name_with_an_impossible_date_is_ignored(self):
         assert auto_fetch.last_fetched(["journal_2026-13-01.log", "journal_2026-11-24.log"]) == datetime.date(2026, 11, 24)
@@ -902,3 +907,47 @@ class TestAutoFetch:
     def test_an_unreadable_schedule_stops_before_later_nights(self, monkeypatch, tmp_path):
         schedules = {datetime.date(2026, 11, 25): None, datetime.date(2026, 11, 26): ([self._at(26, 16)], [])}
         assert self._main(monkeypatch, tmp_path, schedules, self._at(27, 7, 30)) == (0, [])
+
+    def _flaky(self, monkeypatch, tmp_path, failures):
+        """main() with schedules that cannot be read for the first `failures` reads, then can."""
+        (tmp_path / "journal_2026-11-24.log").write_text("")
+        monkeypatch.setattr(auto_fetch, "LOG_DIR", str(tmp_path))
+        reads = []
+        def starts_on(night, liiga, nhl):
+            reads.append(night)
+            if len(reads) <= failures:
+                return None
+            return ([self._at(25, 16, 30)], []) if night == datetime.date(2026, 11, 25) else ([], [])
+        monkeypatch.setattr(auto_fetch, "starts_on", starts_on)
+        calls = []
+        code = auto_fetch.main([], now=self._at(27, 7, 30), sleep=self.waits.append,
+                               run=lambda cmd: calls.append(cmd) or type("R", (), {"returncode": 0})())
+        return code, calls, reads
+
+    def test_a_schedule_unreadable_at_wake_is_read_again_after_the_wait(self, monkeypatch, tmp_path, capsys):
+        # 2026-11-28: the run at wake started before the network was up
+        code, calls, reads = self._flaky(monkeypatch, tmp_path, failures=1)
+        assert code == 0 and len(calls) == 1 and calls[0][1] == "2026-11-25_liiga"
+        assert self.waits == [auto_fetch.RETRY_WAIT_SECONDS] and reads[:2] == [datetime.date(2026, 11, 25)] * 2
+        assert "2026-11-25: a schedule could not be read, trying again in 120 s" in capsys.readouterr().out
+
+    def test_still_unreadable_after_the_wait_leaves_the_night_for_the_next_run(self, monkeypatch, tmp_path, capsys):
+        code, calls, reads = self._flaky(monkeypatch, tmp_path, failures=2)
+        assert (code, calls, len(reads), len(self.waits)) == (0, [], 2, 1)
+        assert "2026-11-25: a schedule could not be read, left for the next run" in capsys.readouterr().out
+
+    def test_one_wait_per_run_however_many_nights(self, monkeypatch, tmp_path):
+        # the first night reads on the retry, the second fails: no second wait, the second night waits a day
+        (tmp_path / "journal_2026-11-24.log").write_text("")
+        monkeypatch.setattr(auto_fetch, "LOG_DIR", str(tmp_path))
+        answers = iter([None, ([self._at(25, 16, 30)], []), None])
+        monkeypatch.setattr(auto_fetch, "starts_on", lambda night, liiga, nhl: next(answers))
+        calls = []
+        auto_fetch.main([], now=self._at(27, 7, 30), sleep=self.waits.append,
+                        run=lambda cmd: calls.append(cmd) or type("R", (), {"returncode": 0})())
+        assert self.waits == [auto_fetch.RETRY_WAIT_SECONDS] and calls[0][1:] == ["2026-11-25_liiga", "2026-11-25 15:30",
+                                                                                  "2026-11-25 21:30"]
+
+    def test_a_readable_morning_does_not_wait(self, monkeypatch, tmp_path):
+        self._main(monkeypatch, tmp_path, {}, self._at(27, 7, 30))
+        assert self.waits == []

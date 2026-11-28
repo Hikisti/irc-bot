@@ -141,7 +141,8 @@ those after the newest `journal_*.log` up to yesterday (at most 7), each named l
 (`D`, or `D_nhl` / `D_liiga` when one league played), with `--probe` / `--sampler` by the same
 thresholds as `start_extras.py`, all in one `fetch_night.sh` call. Nights without games are skipped;
 a night not over yet, or a schedule that cannot be read, waits for the next run, and so does every
-night after it.
+night after it. A schedule that cannot be read is first read once more 2 minutes later (once per run),
+since the run at wake can start before the network is up.
 
     .venv/bin/python tools/auto_fetch.py --dry-run    # the plan and the fetch command, runs nothing
 

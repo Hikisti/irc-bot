@@ -6,7 +6,8 @@ A night D is the Liiga games of Helsinki date D and the NHL games of US-Eastern 
 runs from LEAD before the first start to AFTER past the last game's end, ending before the 06:00 UTC
 update window when the games allow. The nights are those after the newest fetched journal in
 tools/logs/ up to yesterday (at most MAX_NIGHTS), so a missed morning or a failed fetch is caught up
-by the next run; nights without games, or not over yet, are skipped.
+by the next run; nights without games, or not over yet, are skipped. A schedule that cannot be read is
+read once more after RETRY_WAIT_SECONDS: the run at wake can start before the network is up.
 
     .venv/bin/python tools/auto_fetch.py [--dry-run]
 
@@ -17,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 import probe_common  # noqa: F401  (puts src/ on the path)
@@ -34,6 +36,8 @@ GAME_LENGTH = datetime.timedelta(hours=3)  # a typical game, start to end, eithe
 MIN_AFTER = datetime.timedelta(minutes=30)  # past the last end, even when that crosses the cutoff
 CUTOFF_HOUR = 6  # UTC: an automatic update can restart the bot 06:00-07:00
 MAX_NIGHTS = 7
+# 2026-11-28: the run at wake could not resolve any feed's host name and left the night for the next day's run.
+RETRY_WAIT_SECONDS = 120
 JOURNAL_NAME = re.compile(r"^journal_(\d{4}-\d{2}-\d{2})")
 
 
@@ -105,15 +109,22 @@ def starts_on(night, liiga, nhl):
     return parse(liiga, day[0]), parse(nhl, scores)
 
 
-def main(argv, now=None, run=subprocess.run):
+def main(argv, now=None, run=subprocess.run, sleep=time.sleep):
     dry_run = "--dry-run" in argv
     now = now or datetime.datetime.now(UTC)
     print(f"auto fetch {now:%Y-%m-%d %H:%M} UTC")
     liiga, nhl = LiigaCommand(), NHLCommand()
     nights = []
+    retried = False
     for night in nights_to_check(now.date(), last_fetched(os.listdir(LOG_DIR) if os.path.isdir(LOG_DIR) else [])):
         try:
             starts = starts_on(night, liiga, nhl)
+            if starts is None and not retried:
+                print(f"  {night}: a schedule could not be read, trying again in {RETRY_WAIT_SECONDS} s")
+                sys.stdout.flush()
+                sleep(RETRY_WAIT_SECONDS)
+                retried = True
+                starts = starts_on(night, liiga, nhl)
             window = night_window(night, *starts) if starts is not None else None
         except Exception as e:  # an odd feed value must not end the unattended run with a traceback
             print(f"  {night}: could not work out the night ({type(e).__name__}: {e}), left for the next run")
