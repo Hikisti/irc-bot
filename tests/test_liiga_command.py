@@ -1283,6 +1283,37 @@ class TestAnnounceEnd:
         message = bot.send_message.call_args[0][1]
         assert "Yleisöä" not in message
 
+    @pytest.mark.parametrize("spectators", [0, 1, 99])
+    def test_attendance_is_omitted_when_a_placeholder(self, liiga_command, spectators):
+        # Game 2701615 (Jukurit-Lukko, 2026-11-28) ended with spectators=1
+        # in the feed; the real figure, 2144, came later.
+        bot = MagicMock()
+        game = self._game_with_periods("ENDED_DURING_REGULAR_GAME_TIME", [
+            {"index": 1, "category": "NORMAL", "homeTeamGoals": 2, "awayTeamGoals": 1},
+            {"index": 2, "category": "NORMAL", "homeTeamGoals": 1, "awayTeamGoals": 1},
+            {"index": 3, "category": "NORMAL", "homeTeamGoals": 2, "awayTeamGoals": 2},
+        ])
+        game["spectators"] = spectators
+
+        liiga_command._announce_end(bot, "#chan", game)
+
+        message = bot.send_message.call_args[0][1]
+        assert message == f"{liiga_command.FINAL_PREFIX} Sport 5-4 Jokerit"
+
+    def test_attendance_of_100_is_shown(self, liiga_command):
+        bot = MagicMock()
+        game = self._game_with_periods("ENDED_DURING_REGULAR_GAME_TIME", [
+            {"index": 1, "category": "NORMAL", "homeTeamGoals": 2, "awayTeamGoals": 1},
+            {"index": 2, "category": "NORMAL", "homeTeamGoals": 1, "awayTeamGoals": 1},
+            {"index": 3, "category": "NORMAL", "homeTeamGoals": 2, "awayTeamGoals": 2},
+        ])
+        game["spectators"] = 100
+
+        liiga_command._announce_end(bot, "#chan", game)
+
+        message = bot.send_message.call_args[0][1]
+        assert message == f"{liiga_command.FINAL_PREFIX} Sport 5-4 Jokerit | Yleisöä: 100"
+
     def test_attendance_follows_the_ot_so_suffix(self, liiga_command):
         bot = MagicMock()
         game = self._game_with_periods("ENDED_DURING_OVERTIME", [

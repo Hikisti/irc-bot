@@ -58,6 +58,8 @@ class LiigaCommand(LiigaGoalLedgerMixin, LiigaScoreboardMixin, TeamNextMixin, Li
 
     GOAL_PREFIX = irc_prefix("GOAL:", GREEN)
     FINAL_PREFIX = irc_prefix("FINAL:", ORANGE)
+    # The smallest real crowd sampled since 2026-10 was 2414; 0 and 1 are the feed's placeholders.
+    MIN_ATTENDANCE = 100
 
     # ---- "next"/"run" lookup hooks (see LiveTrackerCommand._run_next / _run) --
 
@@ -358,8 +360,14 @@ class LiigaCommand(LiigaGoalLedgerMixin, LiigaScoreboardMixin, TeamNextMixin, Li
         # Confirmed live (game 2701291, HPK-Ilves, 2026-09-08): matches
         # liiga.fi's own "Yleisöä: N" figure exactly. Omitted when absent
         # (e.g. some preseason/training games don't carry an attendance
-        # figure at all) rather than printing a misleading "0".
-        attendance = f" | Yleisöä: {spectators}" if isinstance(spectators, (int, float)) else ""
+        # figure at all) rather than printing a misleading "0". A figure
+        # under MIN_ATTENDANCE is a placeholder, left out the same way:
+        # 2026-11-28 Jukurit-Lukko ended with spectators=1, later 2144.
+        attendance = (
+            f" | Yleisöä: {spectators}"
+            if isinstance(spectators, (int, float)) and spectators >= self.MIN_ATTENDANCE
+            else ""
+        )
 
         self._safe_send(
             irc_bot, channel, f"{self.FINAL_PREFIX} {home} {home_goals}-{away_goals} {away}{suffix}{attendance}"
