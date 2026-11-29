@@ -197,6 +197,22 @@ class TestSendRaw:
         bot.sock.sendall.assert_called_once_with(b"PRIVMSG #chan :hello\r\n")
         bot.sock.send.assert_not_called()
 
+    @pytest.mark.parametrize("breaker", ["\r", "\n", "\r\n", "\x00"])
+    def test_a_line_break_or_nul_cannot_start_a_second_command(self, bot, breaker):
+        bot.send_raw(f"PONG token{breaker}QUIT :injected")
+        bot.sock.sendall.assert_called_once_with(b"PONG tokenQUIT :injected\r\n")
+
+    def test_the_journal_shows_the_line_as_sent(self, bot, capsys):
+        bot.send_raw("JOIN #chan\r\nPRIVMSG #chan :x")
+        assert "> JOIN #chanPRIVMSG #chan :x\n" in capsys.readouterr().out
+
+    def test_a_failed_journal_write_still_sends_the_line(self, bot, monkeypatch):
+        def broken_write(_text):
+            raise OSError("journal gone")
+        monkeypatch.setattr(sys.stdout, "write", broken_write)
+        bot.send_raw("PRIVMSG #chan :hello")  # must not raise
+        bot.sock.sendall.assert_called_once_with(b"PRIVMSG #chan :hello\r\n")
+
     def test_socket_error_does_not_raise(self, bot):
         bot.sock.sendall.side_effect = OSError("broken pipe")
         bot.send_raw("PRIVMSG #chan :hello")  # must not raise

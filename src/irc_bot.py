@@ -192,14 +192,24 @@ class IrcBot:
         """Send a raw command to the IRC server at once, ahead of any queued channel messages."""
         self._sender.send_now(message)
 
+    # A CR or LF inside a line ends it early and starts another command; NUL ends it on some servers.
+    # send_message() already turns them into spaces; dropping them here also covers send_raw() (#86).
+    LINE_BREAKERS = re.compile("[\r\n\x00]")
+
     def _write_line(self, message):
         """The one place a line reaches the socket; the PacedSender calls it under its lock, so two lines
         never interleave on the wire, whichever thread (trackers, link titles, the listener) sent them."""
+        message = self.LINE_BREAKERS.sub("", message)
         # One write, newline included: print() writes the text and the newline separately, and a
         # second thread's line landing between them glued two "> PRIVMSG" lines into one journal
         # line (seen with the two channels' GOAL: lines, which are sent from different threads).
         # Written when the line goes out, not when queued, so the journal's times are the channel's.
-        sys.stdout.write(f"> {message}\n")
+        # A journal that cannot be written must not stop the line itself; the sender's own error report
+        # would go to the same broken stdout and raise again (#86).
+        try:
+            sys.stdout.write(f"> {message}\n")
+        except (OSError, ValueError):
+            pass
         # sendall() (rather than send()) guarantees the whole line goes out in one go.
         self.sock.sendall((message + "\r\n").encode("utf-8"))
 
