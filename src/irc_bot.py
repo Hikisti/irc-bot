@@ -92,8 +92,8 @@ class IrcBot:
                     # "DISCONNECTED: ..." wording matches the exception
                     # branch below - a single, consistent, greppable
                     # prefix for every way the connection can end.
-                    print("DISCONNECTED: server closed the connection (EOF)")
                     self.running = False
+                    print("DISCONNECTED: server closed the connection (EOF)")
                     break
 
                 # A single IRC line isn't guaranteed to arrive in one
@@ -137,11 +137,14 @@ class IrcBot:
                         self.process_message(line)
                     elif command == "404":  # ERR_CANNOTSENDTOCHAN
                         self._report_refused_send(line)
+            # Each ending clears running before it prints: a print to a broken journal raises, and the listener
+            # would end with running still set, leaving a process that hears nothing, answers no PING and is
+            # never restarted, because connect() waits on running.
             except socket.timeout:
                 silent = time.monotonic() - last_heard
                 if silent >= self.READ_TIMEOUT_SECONDS:
-                    print(f"DISCONNECTED: nothing from the server for {self.READ_TIMEOUT_SECONDS} s")
                     self.running = False
+                    print(f"DISCONNECTED: nothing from the server for {self.READ_TIMEOUT_SECONDS} s")
                 elif silent >= self.KEEPALIVE_PING_SECONDS and time.monotonic() - last_pinged >= self.KEEPALIVE_PING_SECONDS:
                     self.send_raw(f"PING :{self.nickname}")
                     last_pinged = time.monotonic()
@@ -151,9 +154,9 @@ class IrcBot:
                 # traceback (not just str(e)) is what actually pinpoints
                 # where this broke, same reasoning as the equivalent
                 # catch-alls in liiga_command.py/pesis_command.py.
+                self.running = False
                 print(f"DISCONNECTED: error in listen loop: {e}")
                 traceback.print_exc()
-                self.running = False
 
     # What the journal keeps of the lines the server sends: the server's own answers (numerics such as
     # 001 or the 404 that SEND REFUSED depends on, PING, ERROR, capability negotiation). Chat, joins,

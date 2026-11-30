@@ -338,6 +338,37 @@ class TestListen:
         assert "Traceback" in captured.err  # not just str(e) - see class docstring
         assert "OSError" in captured.err
 
+    @staticmethod
+    def _break_the_journal(monkeypatch):
+        def broken_write(_text):
+            raise OSError("journal gone")
+        monkeypatch.setattr(sys.stdout, "write", broken_write)
+
+    def test_a_broken_journal_still_ends_the_loop_on_eof(self, bot, monkeypatch):
+        # A listener that died with running still set left connect() waiting for good: no restart.
+        bot.running = True
+        bot.sock.recv.return_value = b""
+        self._break_the_journal(monkeypatch)
+        with pytest.raises(OSError):
+            bot.listen()
+        assert bot.running is False
+
+    def test_a_broken_journal_still_ends_the_loop_on_an_error(self, bot, monkeypatch):
+        bot.running = True
+        bot.sock.recv.side_effect = OSError("connection reset by peer")
+        self._break_the_journal(monkeypatch)
+        with pytest.raises(OSError):
+            bot.listen()
+        assert bot.running is False
+
+    def test_a_broken_journal_still_ends_the_loop_on_a_ping_it_cannot_log(self, bot, monkeypatch):
+        bot.running = True
+        bot.sock.recv.return_value = b"PING :server\r\n"
+        self._break_the_journal(monkeypatch)
+        with pytest.raises(OSError):
+            bot.listen()
+        assert bot.running is False
+
     class _Clock:
         """A clock the fake recv() advances: each recv() that times out takes `step` seconds."""
 
@@ -379,6 +410,15 @@ class TestListen:
         assert f"DISCONNECTED: nothing from the server for {bot.READ_TIMEOUT_SECONDS} s" in captured.out
         assert "Traceback" not in captured.err  # a timeout is an expected way to end, not a crash
         assert clock.now - 1000.0 >= bot.READ_TIMEOUT_SECONDS and clock.now - 1000.0 < bot.READ_TIMEOUT_SECONDS + 60
+
+    def test_a_broken_journal_still_ends_the_loop_after_the_read_timeout(self, bot, monkeypatch):
+        clock = self._Clock()
+        self._silent_server(bot, clock)
+        bot.running = True
+        self._break_the_journal(monkeypatch)
+        with patch("irc_bot.time.monotonic", clock), patch.object(bot, "send_raw"), pytest.raises(OSError):
+            bot.listen()
+        assert bot.running is False
 
     def test_the_bot_pings_the_server_itself_after_a_silence_and_only_then(self, bot):
         """Issue #67: the server pings only a connection that is idle both ways, so a bot that keeps sending goal
