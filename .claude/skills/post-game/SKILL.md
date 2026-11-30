@@ -10,8 +10,25 @@ Mac (Claude has no server access, by his choice). They are in `tools/logs/`:
 `journal_NAME.log`, `nightcheck_NAME.log`, and when the extras ran `goal_probe_server.log` /
 `liiga_sampler_server.log` (these two append across nights).
 
-The argument is NAME (e.g. `2026-11-19_nhl`). Without one, use the newest `journal_*.log`, and say
-which one you picked.
+The argument is one or more NAMEs (e.g. `2026-11-19_nhl`). Check them in the order given.
+
+## Which nights, without an argument
+
+`tools/logs/post_game_checked.log` lists the nights already checked, one per line:
+`NAME checked YYYY-MM-DD` (the UTC date of the check). Like the other `*.log` files it stays out of
+git. Without an argument, check every `journal_NAME.log` whose NAME is not in that file, oldest
+first, and say at the start which nights those are. If there are none, say so and stop. If a NAME
+is in the file but its journal is newer than the check (it was fetched again), list it and ask
+before checking it again.
+
+If the file does not exist yet, check only the newest journal, as before. Then create the file with
+every older journal's NAME, dated today, and tell Heikki that they were marked as checked without
+a check.
+
+A gap is not always on the Mac's side. If a night with games has no journal (auto fetch looks back
+at most 7 nights and starts after the newest journal, so a night older than that, or one before a
+night fetched by hand, never comes in by itself), give the fetch command for it as in the next
+section.
 
 ## If the files are not there yet
 
@@ -69,6 +86,10 @@ Then check each night in turn.
 - Then the drafted GitHub changes: evidence comments, rewritten `## Status` sections, closings, and
   the #21 tracking-issue lines. **Post nothing until Heikki says yes** (creating, editing or closing
   issues is outward-facing). New problems get an issue with one `priority:` and one area label.
+- Once a night's report has been given, append `NAME checked <UTC date>` to
+  `tools/logs/post_game_checked.log`, whether or not the drafted GitHub changes have been posted yet.
+  The drafts stay in the chat until Heikki answers. With several nights, give each report and record
+  it before starting the next night, so an interrupted session can pick up where it stopped.
 
 ## Rules that always apply
 
