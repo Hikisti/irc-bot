@@ -15,6 +15,11 @@ source .venv/bin/activate       # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+`requirements.txt` and `requirements-dev.txt` are locks made by pip-compile (pip-tools): every package,
+dependencies included, at one version with its hashes, so pip installs exactly what CI tested. To change
+a dependency, edit `requirements.in` or `requirements-dev.in` and run the `pip-compile` command in the
+lock's header, for `requirements.txt` first.
+
 Create a `.env` file in the project root with your API keys:
 
 ```

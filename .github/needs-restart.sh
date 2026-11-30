@@ -23,7 +23,7 @@ if ! changed=$(git diff --no-renames --name-only "$started_from" HEAD); then
 fi
 
 runtime=$(printf '%s\n' "$changed" | grep -v '^$' \
-    | grep -Ev '^(README\.md|CLAUDE\.md|\.gitignore|ruff\.toml|pytest\.ini|requirements-dev\.txt)$' \
+    | grep -Ev '^(README\.md|CLAUDE\.md|\.gitignore|ruff\.toml|pytest\.ini|requirements(-dev)?\.in|requirements-dev\.txt)$' \
     | grep -Ev '^(tests|tools|\.github|\.claude)/')
 
 if [ -n "$runtime" ]; then

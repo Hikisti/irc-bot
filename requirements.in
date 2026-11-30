@@ -1,0 +1,7 @@
+# The packages the bot imports. requirements.txt is compiled from this file with every dependency pinned and
+# hashed: edit here, then run the pip-compile command in its header.
+beautifulsoup4==4.15.0
+pycoingecko==3.2.0
+python-dotenv==1.2.4
+requests==2.34.2
+yfinance==1.8.0

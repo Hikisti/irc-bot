@@ -1,0 +1,6 @@
+# The runtime set at exactly the versions the server installs, plus the test and lint tools.
+-c requirements.txt
+-r requirements.in
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.6
