@@ -12,7 +12,7 @@ Requires Python 3.14 (the version CI and production run).
 ```bash
 python3.14 -m venv .venv
 source .venv/bin/activate       # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install --require-hashes --only-binary=:all: -r requirements.txt
 ```
 
 `requirements.txt` and `requirements-dev.txt` are locks made by pip-compile (pip-tools): every package,
@@ -348,7 +348,7 @@ or command change that leaves them behind fails the tests.
 ## Tests
 
 ```bash
-pip install -r requirements-dev.txt
+pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
 pytest
 ```
 

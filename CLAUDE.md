@@ -10,7 +10,7 @@ Heikki for it) holds the server access details and runbook.
 
 ## Commands
 
-    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+    python3 -m venv .venv && .venv/bin/pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt
     .venv/bin/ruff check src tests tools          # lint; CI fails on any finding
     .venv/bin/pytest -q                           # full suite
     .venv/bin/pytest tests/test_whatever.py -q    # one file
@@ -18,6 +18,10 @@ Heikki for it) holds the server access details and runbook.
 
 - Python 3.14 everywhere (local venv, CI, production); keep them in sync if
   the venv is rebuilt (`DEPLOY.md`, "rebuilding the venv", has the incident).
+- `requirements.txt` and `requirements-dev.txt` are pip-compile locks; to
+  change a dependency, edit the `.in` file and run the `pip-compile` command
+  in the lock's header, `requirements.txt` first. pip-tools is not in either
+  lock.
 - `ruff.toml` checks for real mistakes (unused or undefined names, bugbear),
   not formatting. There is no auto-formatter on purpose, to keep `git blame`
   meaningful.
