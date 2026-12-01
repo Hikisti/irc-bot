@@ -21,8 +21,13 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install dependencies
-        run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt'
+      # The runtime lock alone first, exactly as the deploy installs it on the server: a lock that only installs
+      # together with the dev lock would pass here and fail there, after the checkout has already moved on.
+      - name: Install the runtime lock
+        run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
+
+      - name: Install the dev lock
+        run: 'pip install --require-hashes --only-binary=:all: -r requirements-dev.txt'
 
       - name: Lint
         run: ruff check src tests tools
