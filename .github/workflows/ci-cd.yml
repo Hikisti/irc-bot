@@ -22,7 +22,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt -r requirements-dev.txt
+        run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt'
 
       - name: Lint
         run: ruff check src tests tools
@@ -78,7 +78,10 @@ jobs:
             # live: happened when .venv-py314 was mv'd to .venv during
             # the Python 3.14 migration). "python3 -m pip" invokes the
             # interpreter directly instead, which isn't affected.
-            "${{ secrets.DEPLOY_PATH }}/.venv/bin/python3" -m pip install -r requirements.txt
+            # The lock's hashes bind every package file. --require-hashes fails a lock that has lost them
+            # instead of installing unchecked; --only-binary because pip does not hash-check the build tools of
+            # a package built from source. Either failure stops here, before the restart.
+            "${{ secrets.DEPLOY_PATH }}/.venv/bin/python3" -m pip install --require-hashes --only-binary=:all: -r requirements.txt
             sudo -n systemctl restart "${{ secrets.DEPLOY_SERVICE_NAME }}"
             sleep 2
             sudo -n systemctl is-active "${{ secrets.DEPLOY_SERVICE_NAME }}"
