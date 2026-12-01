@@ -992,3 +992,43 @@ class TestAutoStarter:
             TestListenDispatch()._stop_after_one_line(bot, b":alice!a@host PRIVMSG #chan :hello\r\n")
             bot.listen()
         starter.assert_not_called()
+
+
+class TestChannelStateAndTopic:
+    def test_listen_keeps_track_of_op_and_topic(self, bot):
+        lines = (
+            b":KukistiBot!~b@h JOIN #nakkimuusi\r\n"
+            b":irc.example.net 332 KukistiBot #nakkimuusi :Tervetuloa\r\n"
+            b":irc.example.net 353 KukistiBot = #nakkimuusi :@KukistiBot other\r\n"
+        )
+        TestListenDispatch()._stop_after_one_line(bot, lines)
+        bot.listen()
+        assert bot.channel_state.is_op("#nakkimuusi") is True
+        assert bot.channel_state.topic("#nakkimuusi") == "Tervetuloa"
+
+    def test_set_topic_sends_a_cleaned_topic_line(self, bot):
+        bot.set_topic("#chan", "Luukku 1: x\r\nQUIT :bye\x01")
+        bot.sock.sendall.assert_called_once_with(b"TOPIC #chan :Luukku 1: x  QUIT :bye\r\n")
+
+
+class TestJoulukalenteriPosterStart:
+    def test_started_once_in_the_channels_that_have_the_command(self, bot):
+        bot.channels = ["#nakkimuusi", "#smliiga"]
+        with patch("irc_bot.JoulukalenteriPoster") as poster_class:
+            bot._start_joulukalenteri_poster()
+            bot._start_joulukalenteri_poster()
+        poster_class.assert_called_once()
+        assert poster_class.call_args.args[2] == ["#nakkimuusi"]
+        poster_class.return_value.start.assert_called_once()
+
+    def test_not_started_where_no_channel_has_it(self, bot):
+        bot.channels = ["#smliiga"]
+        with patch("irc_bot.JoulukalenteriPoster") as poster_class:
+            bot._start_joulukalenteri_poster()
+        poster_class.assert_not_called()
+
+    def test_the_welcome_starts_it(self, bot):
+        TestListenDispatch()._stop_after_one_line(bot, b":irc.example.net 001 KukistiBot :Welcome\r\n")
+        with patch.object(bot, "join_channels"), patch.object(bot, "_start_joulukalenteri_poster") as start:
+            bot.listen()
+        start.assert_called_once()

@@ -76,6 +76,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 | Superpesis live tracker | `!superpesis` | `start`, `stop`, or `next` | `!superpesis start` |
 | Ykköspesis live tracker | `!ykkospesis` | `start`, `stop`, or `next` | `!ykkospesis start` |
 | Björck | `!bjorck` | none | `!bjorck` |
+| io-tech Christmas calendar | `!joulukalenteri`, `!luukku` | none | `!luukku` |
 | Help | `!help` | none | `!help` |
 
 `!help` lists the commands usable in the channel it's asked in, on one line (channel-restricted ones
@@ -310,6 +311,21 @@ implementation (`src/pesis_command.py`'s `PesisCommand`, with `SuperpesisCommand
 `YkkospesisCommand` as thin per-league subclasses); a fix to one fixes both. Both trackers can
 run at once, including in the same channel, without interfering with each other.
 
+`!joulukalenteri` (channel-only) shows today's door of io-tech's Christmas calendar
+(https://www.io-tech.fi/joulukalenteri/): a new door and prize draw opens every day from 1 to 24 December,
+and its draw is open for 24 hours. The opening time is read from the page's own `Luukku N aukeaa 2.12. klo 10`
+line when it is for today's door and date, and is 10:00 Finnish time otherwise. Before the opening the
+command says when today's door opens, and gives yesterday's door with its link, since that draw is open until
+then; on other days it says there is none. The reply is the page's own text and its "Osallistu arvontaan"
+link, e.g. `io-techin joulukalenteri, luukku 1: Samsung 27″ Odyssey OLED G6 G60SD QHD 360Hz Pelinäyttö |
+Osallistu arvontaan (aikaa 24 h): https://gleam.io/...`. The bot also posts each new door by itself in
+every channel that has the command, once the door is on the page and its opening time has come. It reads
+the page every 15 minutes from 06:00 to 20:00, and every minute for two hours from the opening (the page
+is edited by hand, so the door can go up late). Where the bot has op, it also puts the door at the front of
+the topic (`Luukku 1: <prize> <link> | <the rest of the topic>`), replacing the previous day's door and
+keeping the rest. A channel whose topic already starts with today's door, after a restart, is not posted
+to again.
+
 The bot also watches every message for `http(s)://` links and replies with the page title,
 unless the domain is blacklisted (see `BLACKLISTED_DOMAINS` in `src/url_fetcher.py`). The fetch only goes
 to public addresses: a link to the machine the bot runs on or to a private network (`localhost`, `10.x`,
@@ -324,7 +340,7 @@ descriptive User-Agent (their robot policy asks for one); every other site gets 
 
 The bot joins the channels below, and which commands work in each is set in `channels.toml` at the
 repository root. Every channel gets the default set: every command in the [commands table](#commands)
-except the live trackers, plus link titles. The live trackers are channel-only: one works only in a
+except the live trackers and `!joulukalenteri`, plus link titles. Those are channel-only: one works only in a
 channel that adds it, and typing it elsewhere is silently ignored. `!help` lists what works in the
 channel it is asked in.
 
@@ -332,7 +348,7 @@ channel it is asked in.
 |---|---|
 | `#smliiga` | `!liiga` |
 | `#valioliiga` | none |
-| `#nakkimuusi` | none |
+| `#nakkimuusi` | `!joulukalenteri` |
 | `#pesis.fi` | `!superpesis`, `!ykkospesis` |
 | `#nhl.fi` | `!nhl` |
 

@@ -13,6 +13,7 @@ from distance_command import DistanceCommand
 from imdb_command import ImdbCommand
 from nhl_command import NHLCommand
 from pesis_command import SuperpesisCommand, YkkospesisCommand
+from joulukalenteri import JoulukalenteriCommand
 
 class CommandHandler:
     """Handles IRC bot commands and delegates them to specific classes.
@@ -44,6 +45,7 @@ class CommandHandler:
         NHLCommand,
         SuperpesisCommand,
         YkkospesisCommand,
+        JoulukalenteriCommand,
     ]
 
     def __init__(self, channel_config=None):
@@ -75,10 +77,14 @@ class CommandHandler:
         targets = []
         for command in self._commands:
             if getattr(command, "AUTO_START", False):
-                allowed = [channel for channel in channels if self.is_allowed(command, channel)]
+                allowed = self.allowed_channels(command, channels)
                 if allowed:
                     targets.append((command, allowed))
         return targets
+
+    def allowed_channels(self, command, channels):
+        """The channels among `channels` where `command` may run."""
+        return [channel for channel in channels if self.is_allowed(command, channel)]
 
     def url_titles_allowed(self, channel) -> bool:
         return self.channel_config.link_titles(channel)

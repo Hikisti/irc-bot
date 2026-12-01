@@ -1,0 +1,288 @@
+"""io-tech's Christmas calendar (https://www.io-tech.fi/joulukalenteri/): a new door with a prize draw opens every
+day from 1 to 24 December, and entries are open for 24 hours. The page is edited by hand and shows the current
+door: "Luukku N", a "Palkintona <prize>" line, an "Osallistu arvontaan" link to the draw, and a line saying when
+it opens ("Luukku N aukeaa 1.12. klo 10"). The time is read from that line, 10:00 Finnish time when the page
+says nothing for today. `!joulukalenteri` shows today's door, and JoulukalenteriPoster posts each new one by
+itself, in every channel that has the command, and puts it at the front of the topic where the bot has op."""
+import datetime
+import re
+import threading
+import traceback
+from dataclasses import dataclass
+from zoneinfo import ZoneInfo
+
+from bs4 import BeautifulSoup
+
+from base_command import BaseCommand
+from http_session import make_session
+from request_errors import format_request_error
+
+PAGE_URL = "https://www.io-tech.fi/joulukalenteri/"
+HELSINKI_TZ = ZoneInfo("Europe/Helsinki")
+FIRST_DOOR, LAST_DOOR = 1, 24
+DEFAULT_OPENING = datetime.time(10, 0)  # what the page has said every year; used when it says nothing for today
+# The poster reads the page between these hours: before the opening to learn its time, after it to find the door,
+# which can go up late because the page is edited by hand.
+FIRST_READ_HOUR, LAST_READ_HOUR = 6, 20
+FAST_READ = datetime.timedelta(minutes=1)  # from the opening, for FAST_READ_WINDOW
+FAST_READ_WINDOW = datetime.timedelta(hours=2)
+SLOW_READ = datetime.timedelta(minutes=15)  # the rest of the time
+# QuakeNet's TOPICLEN; the server cuts a longer topic itself, but from the end, where the old topic is.
+TOPIC_MAX_BYTES = 250
+PRIZE_MAX_CHARS = 120
+
+DOOR_RE = re.compile(r"Luukku\s+(\d+)", re.I)
+PRIZE_RE = re.compile(r"Palkintona\s+(.+)", re.I | re.S)
+ENTRY_LINK_TEXT = "osallistu arvontaan"
+OPENING_RE = re.compile(r"Luukku\s+(\d+)\s+aukeaa\s+(\d{1,2})\.\s*(\d{1,2})\.?\s+klo\s+(\d{1,2})(?:[.:](\d{2}))?", re.I)
+# The door at the front of a topic, as door_topic() writes it, and the " | " that joins it to the rest.
+TOPIC_DOOR_RE = re.compile(r"^Luukku \d+: .*?https://\S+(?: \| |$)")
+
+
+@dataclass(frozen=True)
+class Door:
+    number: int
+    prize: str | None  # None when the page has no "Palkintona" line for it
+    link: str
+
+
+@dataclass(frozen=True)
+class Page:
+    doors: list
+    openings: dict  # door number -> its opening time as the page announces it (Finnish time)
+
+
+def parse_page(html, year):
+    """The page's doors and announced opening times. `year` is the calendar's: the announcements give no year."""
+    soup = BeautifulSoup(html, "html.parser")
+    return Page(_doors(soup), _openings(soup, year))
+
+
+def parse_doors(html):
+    return _doors(BeautifulSoup(html, "html.parser"))
+
+
+def _openings(soup, year):
+    """{door number: opening time} from every "Luukku N aukeaa D.M. klo HH[.MM]" on the page."""
+    openings = {}
+    text = " ".join(soup.get_text(" ").split())
+    for match in OPENING_RE.finditer(text):
+        number, day, month, hour, minute = (int(g) if g else 0 for g in match.groups())
+        try:
+            openings[number] = datetime.datetime(year, month, day, hour, minute, tzinfo=HELSINKI_TZ)
+        except ValueError:
+            continue  # a date or time that does not exist: as if the page said nothing
+    return openings
+
+
+def _doors(soup):
+    """Every door the page shows with an entry link, in page order. Each "Osallistu arvontaan" link belongs to
+    the nearest "Luukku N" heading before it, and the "Palkintona" line between the two names its prize."""
+    doors = []
+    for link in soup.find_all("a", href=True):
+        if not link.get_text(" ", strip=True).lower().startswith(ENTRY_LINK_TEXT):
+            continue
+        href = link["href"].strip()
+        if not href.startswith("https://") or any(c.isspace() for c in href):
+            continue
+        prize = None
+        for element in link.find_all_previous(["p", "strong", "b", "h2", "h3", "h4"]):
+            text = " ".join(element.get_text(" ", strip=True).split())
+            heading = DOOR_RE.fullmatch(text)
+            if heading:
+                doors.append(Door(int(heading.group(1)), prize, href))
+                break
+            found = PRIZE_RE.match(text)
+            if found and prize is None:
+                prize = found.group(1).strip()
+    return doors
+
+
+def todays_door_number(now):
+    """Today's door by the Finnish date, whatever zone `now` is given in: the day of the month on 1-24
+    December, None on any other day."""
+    now = now.astimezone(HELSINKI_TZ)
+    return now.day if now.month == 12 and FIRST_DOOR <= now.day <= LAST_DOOR else None
+
+
+def opening_time(openings, number, now):
+    """When door `number`, today's, opens: the page's announced time when it is for that door and today's date
+    (a line left over from an earlier day does not count), otherwise DEFAULT_OPENING today."""
+    today = now.astimezone(HELSINKI_TZ).date()
+    announced = openings.get(number)
+    if announced is not None and announced.date() == today:
+        return announced
+    return datetime.datetime.combine(today, DEFAULT_OPENING, tzinfo=HELSINKI_TZ)
+
+
+def in_read_hours(now):
+    """Whether the poster reads the page at `now`: on 1-24 December, FIRST_READ_HOUR-LAST_READ_HOUR."""
+    return todays_door_number(now) is not None and FIRST_READ_HOUR <= now.astimezone(HELSINKI_TZ).hour < LAST_READ_HOUR
+
+
+def read_interval(now, opening):
+    """How long until the poster reads the page again: every minute for FAST_READ_WINDOW from the opening, and
+    every SLOW_READ otherwise, but never past the opening itself."""
+    if now < opening:
+        return max(FAST_READ, min(SLOW_READ, opening - now))
+    if now < opening + FAST_READ_WINDOW:
+        return FAST_READ
+    return SLOW_READ
+
+
+def clock_time(moment):
+    return f"{moment.astimezone(HELSINKI_TZ):%H:%M}"
+
+
+def find_door(doors, number):
+    return next((door for door in doors if door.number == number), None)
+
+
+def _short_prize(prize):
+    if len(prize) <= PRIZE_MAX_CHARS:
+        return prize
+    return prize[: PRIZE_MAX_CHARS - 1].rstrip() + "…"
+
+
+def door_message(door):
+    prize = f": {_short_prize(door.prize)}" if door.prize else ""
+    return (f"io-techin joulukalenteri, luukku {door.number}{prize} | "
+            f"Osallistu arvontaan (aikaa 24 h): {door.link}")
+
+
+def opening_message(number, opening, previous_door):
+    """Before the opening: when today's door opens, and yesterday's door, whose draw is open until then, if known."""
+    message = f"io-techin joulukalenteri: luukku {number} opens today at {clock_time(opening)}."
+    if previous_door is None:
+        return message
+    prize = f": {_short_prize(previous_door.prize)}" if previous_door.prize else ""
+    return f"{message} Luukku {previous_door.number}{prize} is still open until then: {previous_door.link}"
+
+
+def door_topic(door):
+    prize = f"{_short_prize(door.prize)} " if door.prize else ""
+    return f"Luukku {door.number}: {prize}{door.link}"
+
+
+def new_topic(old_topic, door):
+    """The topic with `door` at the front: the previous door, if the bot put one there, is replaced, and the
+    rest of the topic is kept as it was (its end is cut if the whole would be too long for the server)."""
+    rest = TOPIC_DOOR_RE.sub("", old_topic or "", count=1).strip()
+    topic = f"{door_topic(door)} | {rest}" if rest else door_topic(door)
+    encoded = topic.encode("utf-8")
+    if len(encoded) > TOPIC_MAX_BYTES:
+        topic = encoded[:TOPIC_MAX_BYTES].decode("utf-8", "ignore").rstrip()
+    return topic
+
+
+def topic_has_door(topic, number):
+    """Whether the topic already starts with door `number`: after a restart, a sign it was posted already."""
+    return (topic or "").startswith(f"Luukku {number}: ")
+
+
+class JoulukalenteriCommand(BaseCommand):
+    ALIASES = ("!joulukalenteri", "!luukku")
+    ALLOW_ARGS = False
+    CHANNEL_ONLY = True
+    HELP = "!joulukalenteri (io-tech's open door)"
+    REQUEST_TIMEOUT_SECONDS = 10
+
+    def __init__(self, clock=None):
+        self.session = make_session("KukistiBot-Joulukalenteri/1.0", accept_json=False)
+        self.clock = clock or (lambda: datetime.datetime.now(HELSINKI_TZ))
+
+    def fetch_page(self, now):
+        """The page as read now; raises when it cannot be read."""
+        response = self.session.get(PAGE_URL, timeout=self.REQUEST_TIMEOUT_SECONDS)
+        response.raise_for_status()
+        return parse_page(response.text, now.astimezone(HELSINKI_TZ).year)
+
+    def execute(self, args=None) -> str:
+        now = self.clock()
+        number = todays_door_number(now)
+        if number is None:
+            return f"io-techin joulukalenteri: no door today; one opens every day {FIRST_DOOR}.-{LAST_DOOR}.12."
+        try:
+            page = self.fetch_page(now)
+        except Exception as e:
+            return format_request_error(e, "io-tech")
+        opening = opening_time(page.openings, number, now)
+        if now < opening:
+            return opening_message(number, opening, find_door(page.doors, number - 1))
+        door = find_door(page.doors, number)
+        if door is None:
+            return f"io-techin joulukalenteri: luukku {number} is not on the page yet: {PAGE_URL}"
+        return door_message(door)
+
+
+class JoulukalenteriPoster:
+    """On 1-24 December, reads the page (as often as read_interval() says) until it shows today's door and its
+    opening time has come, then posts it in each of its channels and puts it in the topic of those where the bot
+    has op. Once a day per channel; a channel whose topic already starts with today's door (a restart after the
+    post) is skipped."""
+    CHECK_SECONDS = 60
+
+    def __init__(self, irc_bot, command, channels, clock=None):
+        self.irc_bot = irc_bot
+        self.command = command
+        self.channels = channels
+        self.clock = clock or (lambda: datetime.datetime.now(HELSINKI_TZ))
+        self._posted = {}  # channel -> the door number last posted there
+        self._next_read = None  # no page read before this
+        self._opening = None  # today's opening time as last read, so a changed one is logged once
+
+    def start(self):
+        threading.Thread(target=self.run, args=(threading.Event(),), daemon=True).start()
+
+    def run(self, stop_event):
+        while not stop_event.is_set():
+            self.tick()
+            stop_event.wait(self.CHECK_SECONDS)
+
+    def tick(self):
+        try:
+            self._check()
+        except Exception as e:
+            print(f"Joulukalenteri: check failed: {e}")
+            traceback.print_exc()
+
+    def _check(self):
+        now = self.clock().astimezone(HELSINKI_TZ)
+        if not in_read_hours(now):
+            return
+        number = todays_door_number(now)
+        state = self.irc_bot.channel_state
+        waiting = []
+        for channel in self.channels:
+            if self._posted.get(channel) == number:
+                continue
+            if topic_has_door(state.topic(channel), number):
+                self._posted[channel] = number
+                print(f"Joulukalenteri: {channel}: the topic already has luukku {number}, not posting it again")
+                continue
+            waiting.append(channel)
+        if not waiting or (self._next_read is not None and now < self._next_read):
+            return
+        try:
+            page = self.command.fetch_page(now)
+        except Exception as e:
+            print(f"Joulukalenteri: page read failed: {e}")
+            known = self._opening if self._opening is not None and self._opening.date() == now.date() else None
+            self._next_read = now + read_interval(now, known or opening_time({}, number, now))
+            return
+        opening = opening_time(page.openings, number, now)
+        if opening != self._opening:
+            print(f"Joulukalenteri: luukku {number} opens at {clock_time(opening)}")
+            self._opening = opening
+        self._next_read = now + read_interval(now, opening)
+        door = find_door(page.doors, number)
+        if now < opening or door is None:
+            return  # not open, or not on the page yet; a later read looks again
+        for channel in waiting:
+            self._posted[channel] = number
+            print(f"Joulukalenteri: {channel}: posting luukku {number}")
+            self.irc_bot.send_message(channel, door_message(door))
+            if state.is_op(channel):
+                self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door))
+            else:
+                print(f"Joulukalenteri: {channel}: no op, topic left as it is")

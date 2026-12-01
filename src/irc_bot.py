@@ -7,7 +7,9 @@ import sys
 import traceback
 
 from auto_start import AutoStarter
+from channel_state import ChannelState
 from command_handler import CommandHandler
+from joulukalenteri import JoulukalenteriPoster
 from send_queue import PacedSender
 from url_fetcher import URLFetcher
 
@@ -47,6 +49,8 @@ class IrcBot:
         self.channels = channels if channels else [self.command_handler.channel_config.debug_channel]
         self.url_fetcher = URLFetcher(self)  # Initialize URL fetcher
         self.auto_starter = None
+        self.joulukalenteri_poster = None
+        self.channel_state = ChannelState()  # op and topic in each channel, from what the server says
 
     def connect(self):
         """Connect to the IRC server and join the channel."""
@@ -112,6 +116,7 @@ class IrcBot:
                     if not line:
                         continue
                     self._log_incoming(line)
+                    self.channel_state.observe(line, self.nickname)
 
                     if line.startswith("PING"):
                         self.pong(line)
@@ -131,6 +136,7 @@ class IrcBot:
                         print("Server welcome message received. Joining channels...")
                         self.join_channels()  # Join multiple channels
                         self._start_auto_starter()
+                        self._start_joulukalenteri_poster()
                     elif command == "433" and not self.registered:  # ERR_NICKNAMEINUSE
                         self._try_another_nick()
                     elif command == "PRIVMSG":
@@ -229,6 +235,15 @@ class IrcBot:
             self.auto_starter = AutoStarter(self, self.command_handler.auto_start_targets(self.channels))
             self.auto_starter.start()
 
+    def _start_joulukalenteri_poster(self):
+        """Like the auto starter: once per process, in the channels that have !joulukalenteri."""
+        if self.joulukalenteri_poster is None:
+            command = self.command_handler.commands_by_alias["!joulukalenteri"]
+            channels = self.command_handler.allowed_channels(command, self.channels)
+            if channels:
+                self.joulukalenteri_poster = JoulukalenteriPoster(self, command, channels)
+                self.joulukalenteri_poster.start()
+
     def _report_refused_send(self, line):
         """Logs, in plain ASCII, that the server refused a message to a
         channel ("404 Cannot send to channel"). Without this the only
@@ -263,15 +278,23 @@ class IrcBot:
     # a line. The formatting codes the bot sends on purpose (FORMATTING_CODES) are kept.
     STRAY_CONTROLS = re.compile("[\x00\x01\x04-\x08\x0b\x0c\x0e\x10-\x15\x17-\x1c\x1e\x7f]")
 
+    def _safe_text(self, text):
+        safe_text = re.sub("[\r\n\t]", " ", text)  # line breaks and tabs become spaces
+        safe_text = self.STRAY_CONTROLS.sub("", safe_text)
+        # A feed's JSON can carry a lone surrogate (\udXXX), which cannot be sent as UTF-8; it becomes "?".
+        return safe_text.encode("utf-8", "replace").decode("utf-8")
+
     def send_message(self, channel, message, max_wait=None):
         """Send a message to the specified IRC channel; if it has to queue, drop it after max_wait seconds."""
-        safe_message = re.sub("[\r\n\t]", " ", message)  # line breaks and tabs become spaces
-        safe_message = self.STRAY_CONTROLS.sub("", safe_message)
-        # A feed's JSON can carry a lone surrogate (\udXXX), which cannot be sent as UTF-8; it becomes "?".
-        safe_message = safe_message.encode("utf-8", "replace").decode("utf-8")
+        safe_message = self._safe_text(message)
         self._last_sent[channel] = safe_message
         self._sender.send(f"PRIVMSG {channel} :{safe_message}", max_wait=max_wait)  # Prefix colon to prevent misinterpretation
         
+    def set_topic(self, channel, topic):
+        """Sets a channel's topic, through the same queue and cleaning as a message. The server refuses it
+        (482) where the bot has no op."""
+        self._sender.send(f"TOPIC {channel} :{self._safe_text(topic)}")
+
     def process_message(self, message):
         """Extracts sender, channel, and message, then processes commands."""
         parts = message.split(" ", 3)

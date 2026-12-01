@@ -21,6 +21,7 @@ add = ["!liiga"]
 [channels."#valioliiga"]
 
 [channels."#nakkimuusi"]
+add = ["!joulukalenteri"]
 
 [channels."#pesis.fi"]
 add = ["!superpesis", "!ykkospesis"]

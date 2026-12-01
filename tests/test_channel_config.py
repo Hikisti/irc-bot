@@ -30,12 +30,14 @@ def handler():
 
 class TestTheRealFile:
     # What worked where when the rules were spread over PRODUCTION_CHANNELS, each command's
-    # CHANNELS and EXCLUSIVE_CHANNELS. Moving them into channels.toml changed none of it.
-    TRACKERS = {
+    # CHANNELS and EXCLUSIVE_CHANNELS. Moving them into channels.toml changed none of it. !joulukalenteri came
+    # later, channel-only from the start.
+    CHANNEL_ONLY = {
         "!liiga": {"#smliiga"},
         "!nhl": {"#nhl.fi"},
         "!superpesis": {"#pesis.fi"},
         "!ykkospesis": {"#pesis.fi"},
+        "!joulukalenteri": {"#nakkimuusi"},
     }
     JOINED = ("#smliiga", "#valioliiga", "#nakkimuusi", "#pesis.fi", "#nhl.fi")
 
@@ -49,15 +51,15 @@ class TestTheRealFile:
     def test_every_command_works_in_exactly_the_channels_it_did_before(self, handler):
         for command in handler._commands:
             alias = command.ALIASES[0]
-            expected = self.TRACKERS.get(alias, {*self.JOINED, "#bottest123"})
+            expected = self.CHANNEL_ONLY.get(alias, {*self.JOINED, "#bottest123"})
             allowed = {c for c in (*self.JOINED, "#bottest123") if handler.is_allowed(command, c)}
             assert allowed == expected, alias
 
     def test_link_titles_are_on_everywhere(self, handler):
         assert all(handler.url_titles_allowed(c) for c in (*self.JOINED, "#bottest123"))
 
-    def test_the_live_trackers_are_the_channel_only_commands(self, handler):
-        assert {c.ALIASES[0] for c in handler._commands if c.CHANNEL_ONLY} == set(self.TRACKERS)
+    def test_the_live_trackers_and_the_calendar_are_the_channel_only_commands(self, handler):
+        assert {c.ALIASES[0] for c in handler._commands if c.CHANNEL_ONLY} == set(self.CHANNEL_ONLY)
 
 
 class TestRules:
