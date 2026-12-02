@@ -1,4 +1,5 @@
 import datetime
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +23,8 @@ from joulukalenteri import (
     parse_doors,
     parse_page,
     read_interval,
+    state_from_json,
+    state_to_json,
     todays_door_number,
     topic_needs_video,
     video_message,
@@ -1012,3 +1015,167 @@ class TestPosterTopicVideo:
         clock.now = helsinki(1, 13)
         poster.tick()
         assert len(bot.sent) == sent
+
+
+class TestState:
+    def test_a_record_reads_back_as_it_was_saved(self):
+        day = datetime.date(2026, 12, 1)
+        data = json.loads(json.dumps(state_to_json(day, {"#op": 1}, {"#op": 1}, DOOR_1, (1, VIDEO_1))))
+        assert state_from_json(data, day) == ({"#op": 1}, {"#op": 1}, DOOR_1, (1, VIDEO_1))
+
+    def test_a_record_without_door_or_video(self):
+        day = datetime.date(2026, 12, 1)
+        assert state_from_json(state_to_json(day, {}, {}, None, None), day) == ({}, {}, None, None)
+
+    def test_yesterdays_record_is_ignored(self):
+        data = state_to_json(datetime.date(2026, 12, 1), {"#op": 1}, {}, DOOR_1, None)
+        assert state_from_json(data, datetime.date(2026, 12, 2)) is None
+
+    @pytest.mark.parametrize("data", [
+        [], "x", {}, {"date": "2026-12-01", "posted": {"#op": "yksi"}},
+        {"date": "2026-12-01", "door": {"prize": "x"}}, {"date": "2026-12-01", "video": [1]},
+    ])
+    def test_something_that_is_not_a_record_is_ignored(self, data):
+        assert state_from_json(data, datetime.date(2026, 12, 1)) is None
+
+
+@pytest.fixture
+def restartable(tmp_path):
+    """A poster that keeps its record in a file, and a way to restart it: a new bot that has joined both
+    channels again (as after the server's reconnect) and a new poster reading the same file."""
+    state_file = str(tmp_path / "state.json")
+    command = fetching(JoulukalenteriCommand())
+    clock = Clock(helsinki(1, 10))
+
+    topics = {"#op": "Tervetuloa", "#plain": "Ei oppeja"}
+
+    def start(joined=True, op=True):
+        bot = FakeBot()
+        bot.set_topic = lambda channel, topic: (bot.sent.append(("TOPIC", channel, topic)),
+                                                topics.__setitem__(channel, topic),
+                                                bot.channel_state.observe(f":Bot!u@h TOPIC {channel} :{topic}", "Bot"))
+        if joined:
+            bot.join("#op", op=op, topic=topics["#op"])  # the topic stays on the server across the restart
+            bot.join("#plain", topic=topics["#plain"])
+        return bot, JoulukalenteriPoster(bot, command, ["#op", "#plain"], clock=clock, state_file=state_file)
+    return command, clock, start, state_file
+
+
+class TestRestart:
+    def test_a_restart_after_the_post_posts_nothing_again(self, restartable):
+        command, clock, start, state_file = restartable
+        command.site.feed = DOOR_1_FEED
+        bot, poster = start()
+        poster.tick()
+        assert len(bot.sent) == 3
+        bot, poster = start()  # #plain has no door in its topic (no op): only the record knows
+        for minute in range(1, 120, 7):
+            clock.now = helsinki(1, 10, 0) + datetime.timedelta(minutes=minute)
+            poster.tick()
+        assert bot.sent == []
+
+    def test_a_restart_before_the_video_still_posts_the_video_once(self, restartable):
+        command, clock, start, state_file = restartable
+        bot, poster = start()
+        poster.tick()
+        assert ("PRIVMSG", "#plain", door_message(DOOR_1)) in bot.sent
+        bot, poster = start()
+        command.site.feed = DOOR_1_FEED
+        for minute in range(1, 10):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert [m for m in bot.sent if m[0] == "PRIVMSG"] == [
+            ("PRIVMSG", "#op", video_message(1, VIDEO_1)),
+            ("PRIVMSG", "#plain", video_message(1, VIDEO_1)),
+        ]
+
+    def test_after_a_restart_op_still_gets_the_door_and_video_in_the_topic(self, restartable):
+        command, clock, start, state_file = restartable
+        command.site.feed = DOOR_1_FEED
+        bot, poster = start()
+        poster.tick()
+        bot, poster = start(op=False)
+        clock.now = helsinki(1, 15)
+        poster.tick()
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 15, 1)
+        poster.tick()
+        assert bot.sent == [("TOPIC", "#plain", new_topic("Ei oppeja", DOOR_1, VIDEO_1))]
+
+    def test_a_restart_with_op_puts_back_a_door_edited_out_as_regaining_op_does(self, restartable):
+        command, clock, start, state_file = restartable
+        command.site.feed = DOOR_1_FEED
+        bot, poster = start()
+        poster.tick()
+        set_topic_by_someone(bot, "#op", "Ei luukkuja")
+        expected = new_topic("Ei luukkuja", DOOR_1, VIDEO_1)
+        bot.channel_state.observe(":someone!u@h TOPIC #op :Ei luukkuja", "Bot")
+        bot2, poster = start(op=False)
+        bot2.channel_state.observe(":s 332 Bot #op :Ei luukkuja", "Bot")
+        give_op(bot2, "#op")
+        clock.now = helsinki(1, 15)
+        poster.tick()
+        assert bot2.sent == [("TOPIC", "#op", expected)]
+
+    def test_yesterdays_record_does_not_stop_todays_door(self, restartable):
+        command, clock, start, state_file = restartable
+        bot, poster = start()
+        poster.tick()
+        command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
+        clock.now = helsinki(2, 10)
+        bot, poster = start()
+        poster.tick()
+        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
+
+    def test_before_the_join_nothing_is_decided_or_read(self, restartable):
+        command, clock, start, state_file = restartable
+        bot, poster = start(joined=False)
+        poster.tick()
+        assert bot.sent == []
+        assert command.site.get.call_count == 0
+        bot.join("#op", op=True, topic="Tervetuloa")
+        bot.join("#plain", topic="Ei oppeja")
+        clock.now = helsinki(1, 10, 1)
+        poster.tick()
+        assert len([m for m in bot.sent if m[0] == "PRIVMSG"]) == 2
+
+    def test_an_unreadable_record_is_logged_and_the_day_starts_over(self, restartable, capsys):
+        command, clock, start, state_file = restartable
+        with open(state_file, "w") as f:
+            f.write("{not json")
+        bot, poster = start()
+        poster.tick()
+        assert len([m for m in bot.sent if m[0] == "PRIVMSG"]) == 2
+        assert "could not read state.json" in capsys.readouterr().out
+        with open(state_file) as f:
+            assert json.load(f)["posted"] == {"#op": 1, "#plain": 1}
+
+    def test_a_record_that_cannot_be_written_does_not_stop_the_post(self, tmp_path, capsys):
+        bot = FakeBot()
+        bot.join("#op", op=True, topic="Tervetuloa")
+        command = fetching(JoulukalenteriCommand())
+        poster = JoulukalenteriPoster(bot, command, ["#op"], clock=Clock(helsinki(1, 10)),
+                                      state_file=str(tmp_path / "missing" / "state.json"))
+        poster.tick()
+        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(DOOR_1))
+        assert "could not write state.json" in capsys.readouterr().out
+
+    def test_no_temporary_file_is_left_behind(self, restartable, tmp_path):
+        command, clock, start, state_file = restartable
+        bot, poster = start()
+        poster.tick()
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
+
+    def test_a_restart_after_a_later_video_posts_it_nothing_again(self, restartable):
+        command, clock, start, state_file = restartable
+        bot, poster = start()
+        poster.tick()
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10, 1)
+        poster.tick()
+        assert ("PRIVMSG", "#plain", video_message(1, VIDEO_1)) in bot.sent
+        bot, poster = start()
+        for minute in range(2, 30):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert bot.sent == []

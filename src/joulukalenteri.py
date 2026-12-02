@@ -5,6 +5,8 @@ it opens ("Luukku N aukeaa 1.12. klo 10"). The time is read from that line, 10:0
 says nothing for today. `!joulukalenteri` shows today's door, and JoulukalenteriPoster posts each new one by
 itself, in every channel that has the command, and puts it at the front of the topic where the bot has op."""
 import datetime
+import json
+import os
 import re
 import threading
 import traceback
@@ -20,6 +22,8 @@ from joulukalenteri_video import FEED_PARAMS, FEED_URL, parse_videos
 from request_errors import format_request_error
 
 PAGE_URL = "https://www.io-tech.fi/joulukalenteri/"
+# What the poster has posted today, kept across restarts (gitignored; the deploy's reset leaves it alone).
+STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".joulukalenteri_state.json")
 # WordPress's REST API gives the same server-rendered post body (doors still hidden by date) without the theme:
 # about 2 KB instead of 140 KB, and no sidebar or menu text for the parser to mistake for a door.
 API_URL = "https://www.io-tech.fi/wp-json/wp/v2/pages"
@@ -214,6 +218,34 @@ def topic_needs_video(topic, number, video):
     return front is not None and video not in front.group(0)
 
 
+def state_to_json(day, posted, video_posted, door, video):
+    """The poster's record of `day` (a date), as saved."""
+    return {
+        "date": day.isoformat(),
+        "posted": dict(posted),
+        "video_posted": dict(video_posted),
+        "door": {"number": door.number, "prize": door.prize, "link": door.link} if door else None,
+        "video": list(video) if video else None,
+    }
+
+
+def state_from_json(data, day):
+    """(posted, video_posted, door, video) from a saved record, or None when it is from another day than `day`
+    or not one: a restart then starts the day with nothing posted, as before the record existed."""
+    try:
+        if data.get("date") != day.isoformat():
+            return None
+        posted = {str(c): int(n) for c, n in (data.get("posted") or {}).items()}
+        video_posted = {str(c): int(n) for c, n in (data.get("video_posted") or {}).items()}
+        door = data.get("door")
+        door = Door(int(door["number"]), door.get("prize"), str(door["link"])) if door else None
+        video = data.get("video")
+        video = (int(video[0]), str(video[1])) if video else None
+        return posted, video_posted, door, video
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        return None
+
+
 class JoulukalenteriCommand(BaseCommand):
     ALIASES = ("!joulukalenteri", "!luukku")
     ALLOW_ARGS = False
@@ -296,12 +328,14 @@ class JoulukalenteriPoster:
     schedule and the video is posted by itself when it comes. A door still missing VIDEO_ALONE_AFTER past its
     opening does not hold up its video, which is then posted first. Once a day per channel; a channel whose topic
     already starts with today's door (a restart after the post) is skipped, video included, since whether it was
-    posted cannot be told and posting it twice is the worse mistake. When the bot gains op in a channel after the
+    posted cannot be told and posting it twice is the worse mistake. What was posted is kept in `state_file`
+    (when given), so a restart posts nothing again; a channel whose topic the server has not yet sent after a
+    join waits. When the bot gains op in a channel after the
     door was posted, the door goes in the topic then, unless it is there already. An edit that takes it out
     later is left alone, so the bot never fights over the topic."""
     CHECK_SECONDS = 60
 
-    def __init__(self, irc_bot, command, channels, clock=None):
+    def __init__(self, irc_bot, command, channels, clock=None, state_file=None):
         self.irc_bot = irc_bot
         self.command = command
         self.channels = channels
@@ -313,6 +347,39 @@ class JoulukalenteriPoster:
         self._door = None  # the door this poster last posted, for the topic when op comes later
         self._video = None  # (door number, video link) last found, for the topic
         self._was_op = {}  # channel -> whether the bot had op at the last check
+        self.state_file = state_file
+        self._load()
+
+    def _load(self):
+        if not self.state_file:
+            return
+        try:
+            with open(self.state_file, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as e:
+            print(f"Joulukalenteri: could not read {os.path.basename(self.state_file)}: {e}")
+            return
+        state = state_from_json(data, self.clock().astimezone(HELSINKI_TZ).date())
+        if state is not None:
+            self._posted, self._video_posted, self._door, self._video = state
+            print(f"Joulukalenteri: already posted today: {self._posted or 'nothing'}, videos: "
+                  f"{self._video_posted or 'none'}")
+
+    def _save(self):
+        if not self.state_file:
+            return
+        data = state_to_json(self.clock().astimezone(HELSINKI_TZ).date(), self._posted, self._video_posted,
+                             self._door, self._video)
+        try:
+            temporary = f"{self.state_file}.tmp"
+            with open(temporary, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(temporary, self.state_file)  # never a half-written record, even if the bot dies here
+        except OSError as e:
+            # Not fatal: today's record stays in memory, and only a restart could post again.
+            print(f"Joulukalenteri: could not write {os.path.basename(self.state_file)}: {e}")
 
     def start(self):
         threading.Thread(target=self.run, args=(threading.Event(),), daemon=True).start()
@@ -342,9 +409,13 @@ class JoulukalenteriPoster:
                 if self._video_posted.get(channel) != number:
                     waiting_video.append(channel)
                 continue
-            if topic_has_door(state.topic(channel), number):
+            topic = state.topic(channel)
+            if topic is None:
+                continue  # not joined yet (just after a restart): nothing is known, and a post would be lost
+            if topic_has_door(topic, number):
                 self._posted[channel] = number
                 self._video_posted[channel] = number
+                self._save()
                 print(f"Joulukalenteri: {channel}: the topic already has luukku {number}, not posting it again")
                 continue
             waiting_door.append(channel)
@@ -415,6 +486,7 @@ class JoulukalenteriPoster:
             if with_video:
                 self._video_posted[channel] = number
             print(f"Joulukalenteri: {channel}: posting luukku {number}{' with its video' if with_video else ''}")
+            self._save()  # before the send: a crash between the two loses a line rather than doubling it
             self.irc_bot.send_message(channel, door_message(door, with_video))
             if state.is_op(channel):
                 self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door, topic_video))
@@ -429,6 +501,7 @@ class JoulukalenteriPoster:
         state = self.irc_bot.channel_state
         for channel in channels:
             self._video_posted[channel] = number
+            self._save()
             ahead = " ahead of its door" if door_missing else ""
             print(f"Joulukalenteri: {channel}: posting luukku {number}'s video{ahead}")
             self.irc_bot.send_message(channel, video_message(number, video, door_missing))

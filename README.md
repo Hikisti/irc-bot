@@ -324,8 +324,12 @@ the page every 15 minutes from 06:00 to 20:00, and every minute for two hours fr
 is edited by hand, so the door can go up late). Where the bot has op, it also puts the door at the front of
 the topic (`Luukku 1: <prize> <link> Video: <video link> | <the rest of the topic>`), replacing the previous day's door and
 keeping the rest. If it gets op only later that day, it adds the door then, unless the topic has it already;
-an edit that takes the door out afterwards is left alone. A channel whose topic already starts with today's door, after a restart, is not posted
-to again.
+an edit that takes the door out afterwards is left alone (rejoining after a restart counts as getting op).
+
+A restart posts nothing again: the bot keeps what it has posted that day (doors, videos, per channel) in
+`src/.joulukalenteri_state.json`, which survives deploys and is ignored on any other day, and it waits for
+each channel's join to finish before deciding anything there. Without that file (deleted, or unreadable), a
+channel whose topic already starts with today's door is still not posted to again, video included.
 
 Each door also gets a video on io-tech's YouTube channel (`io-tech joulukalenteri - LUUKKU N`), found in
 the channel's public RSS feed. When it is out, the command and the door post end with
@@ -336,8 +340,7 @@ still missing from the page 30 minutes after its opening does not hold up its vi
 first, saying the door is not on the page yet, and the door follows without it when it goes up; the
 command's "not on the page yet" reply also gives the video. A video that comes after the door is also added to
 the topic, where the bot has op and the topic still starts with today's door; a door too long for the topic
-with its video goes in without it. A feed that cannot be read just leaves the video out. After a restart, a channel whose topic
-already has today's door gets no video post either, since the bot cannot tell whether it was sent.
+with its video goes in without it. A feed that cannot be read just leaves the video out.
 
 The bot also watches every message for `http(s)://` links and replies with the page title,
 unless the domain is blacklisted (see `BLACKLISTED_DOMAINS` in `src/url_fetcher.py`). The fetch only goes

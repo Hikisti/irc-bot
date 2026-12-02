@@ -9,6 +9,7 @@ import traceback
 from auto_start import AutoStarter
 from channel_state import ChannelState
 from command_handler import CommandHandler
+from joulukalenteri import STATE_FILE as JOULUKALENTERI_STATE_FILE
 from joulukalenteri import JoulukalenteriPoster
 from send_queue import PacedSender
 from url_fetcher import URLFetcher
@@ -241,7 +242,8 @@ class IrcBot:
             command = self.command_handler.commands_by_alias["!joulukalenteri"]
             channels = self.command_handler.allowed_channels(command, self.channels)
             if channels:
-                self.joulukalenteri_poster = JoulukalenteriPoster(self, command, channels)
+                self.joulukalenteri_poster = JoulukalenteriPoster(
+                    self, command, channels, state_file=JOULUKALENTERI_STATE_FILE)
                 self.joulukalenteri_poster.start()
 
     def _report_refused_send(self, line):
