@@ -322,7 +322,7 @@ Osallistu arvontaan (aikaa 24 h): https://gleam.io/...`. The bot also posts each
 every channel that has the command, once the door is on the page and its opening time has come. It reads
 the page every 15 minutes from 06:00 to 20:00, and every minute for two hours from the opening (the page
 is edited by hand, so the door can go up late). Where the bot has op, it also puts the door at the front of
-the topic (`Luukku 1: <prize> <link> | <the rest of the topic>`), replacing the previous day's door and
+the topic (`Luukku 1: <prize> <link> Video: <video link> | <the rest of the topic>`), replacing the previous day's door and
 keeping the rest. If it gets op only later that day, it adds the door then, unless the topic has it already;
 an edit that takes the door out afterwards is left alone. A channel whose topic already starts with today's door, after a restart, is not posted
 to again.
@@ -334,7 +334,9 @@ video is not out when the door is posted, the bot keeps reading the feed on the 
 until 20:00, and posts `io-techin joulukalenteri, luukku N video: <link>` by itself when it comes. A door
 still missing from the page 30 minutes after its opening does not hold up its video: the video is posted
 first, saying the door is not on the page yet, and the door follows without it when it goes up; the
-command's "not on the page yet" reply also gives the video. The topic gets no video. A feed that cannot be read just leaves the video out. After a restart, a channel whose topic
+command's "not on the page yet" reply also gives the video. A video that comes after the door is also added to
+the topic, where the bot has op and the topic still starts with today's door; a door too long for the topic
+with its video goes in without it. A feed that cannot be read just leaves the video out. After a restart, a channel whose topic
 already has today's door gets no video post either, since the bot cannot tell whether it was sent.
 
 The bot also watches every message for `http(s)://` links and replies with the page title,

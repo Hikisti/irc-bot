@@ -23,6 +23,7 @@ from joulukalenteri import (
     parse_page,
     read_interval,
     todays_door_number,
+    topic_needs_video,
     video_message,
 )
 from joulukalenteri_video import FEED_URL, parse_videos
@@ -418,6 +419,7 @@ class FakeBot:
 
     def set_topic(self, channel, topic):
         self.sent.append(("TOPIC", channel, topic))
+        self.channel_state.observe(f":Bot!u@h TOPIC {channel} :{topic}", "Bot")  # the server's echo
 
 
 class Clock:
@@ -686,7 +688,7 @@ class TestPosterVideo:
         poster.tick()
         assert bot.sent == [
             ("PRIVMSG", "#op", door_message(DOOR_1, VIDEO_1)),
-            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1)),
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
             ("PRIVMSG", "#plain", door_message(DOOR_1, VIDEO_1)),
         ]
         for minute in range(1, 30):
@@ -709,6 +711,7 @@ class TestPosterVideo:
             poster.tick()
         assert bot.sent[3:] == [
             ("PRIVMSG", "#op", video_message(1, VIDEO_1)),
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
             ("PRIVMSG", "#plain", video_message(1, VIDEO_1)),
         ]
         assert command.site.reads(API_URL) == 1  # the page is not read again for the video
@@ -773,7 +776,7 @@ class TestPosterVideo:
             poster.tick()
         assert bot.sent[2:] == [
             ("PRIVMSG", "#op", door_message(door_2)),
-            ("TOPIC", "#op", new_topic("Tervetuloa", door_2)),
+            ("TOPIC", "#op", new_topic("Tervetuloa", door_2, video_2)),
             ("PRIVMSG", "#plain", door_message(door_2)),
         ]
 
@@ -917,3 +920,95 @@ class TestTopicOnOp:
         clock.now = helsinki(2, 8)
         poster.tick()
         assert self.topics(bot, "#plain") == []
+
+
+class TestTopicVideo:
+    def test_the_door_with_its_video(self):
+        assert new_topic("Tervetuloa", DOOR_1, VIDEO_1) == (
+            f"Luukku 1: Samsung 27″ Odyssey OLED G6 G60SD QHD 360Hz Pelinäyttö {LINK} Video: {VIDEO_1} | Tervetuloa"
+        )
+
+    def test_the_next_day_replaces_a_door_with_its_video_and_keeps_the_rest(self):
+        door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
+        old = new_topic("Tervetuloa | https://example.com/säännöt | muuta", DOOR_1, VIDEO_1)
+        assert new_topic(old, door_2) == (
+            "Luukku 2: Hiiri https://gleam.io/b/luukku-2 | Tervetuloa | https://example.com/säännöt | muuta"
+        )
+
+    def test_adding_the_video_later_keeps_the_rest(self):
+        old = new_topic("Tervetuloa | muuta", DOOR_1)
+        assert new_topic(old, DOOR_1, VIDEO_1) == new_topic("Tervetuloa | muuta", DOOR_1, VIDEO_1)
+
+    def test_a_door_too_long_with_its_video_goes_in_without_it(self):
+        door = Door(1, "x" * 120, "https://gleam.io/" + "y" * 80)  # fits alone, not with the video
+        topic = new_topic("Tervetuloa", door, VIDEO_1)
+        assert VIDEO_1 not in topic
+        assert topic == f"Luukku 1: {'x' * 120} {door.link} | Tervetuloa"
+
+    @pytest.mark.parametrize("topic, needs", [
+        (f"Luukku 1: Hiiri {LINK} | Tervetuloa", True),
+        (f"Luukku 1: Hiiri {LINK} Video: {VIDEO_1} | Tervetuloa", False),
+        (f"Tervetuloa | Luukku 1: Hiiri {LINK}", False),  # not the bot's door at the front
+        ("Luukku 1: ei linkkiä", False),
+        (None, False),
+    ])
+    def test_whether_a_topic_needs_the_video(self, topic, needs):
+        assert topic_needs_video(topic, 1, VIDEO_1) is needs
+
+    def test_no_video_known_needs_nothing(self):
+        assert topic_needs_video(f"Luukku 1: Hiiri {LINK}", 1, None) is False
+
+
+class TestPosterTopicVideo:
+    def test_a_later_video_is_not_added_to_a_topic_edited_since(self, setup):
+        bot, command, clock, poster = setup
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        set_topic_by_someone(bot, "#op", "Ei luukkuja kiitos")
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10, 5)
+        poster.tick()
+        assert [t for k, c, t in bot.sent if k == "TOPIC"] == [new_topic("Tervetuloa", DOOR_1)]
+
+    def test_a_later_video_is_not_put_in_without_op(self, setup):
+        bot, command, clock, poster = setup
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        give_op(bot, "#op", op=False)
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10, 5)
+        poster.tick()
+        assert len([1 for k, c, t in bot.sent if k == "TOPIC"]) == 1
+
+    def test_op_later_gets_the_door_with_its_video(self, setup):
+        bot, command, clock, poster = setup
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        assert bot.sent[-1] == ("TOPIC", "#plain", new_topic("Ei oppeja", DOOR_1, VIDEO_1))
+
+    def test_op_later_adds_the_video_to_a_door_already_in_the_topic(self, setup):
+        bot, command, clock, poster = setup
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        set_topic_by_someone(bot, "#plain", new_topic("Ei oppeja", DOOR_1))
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        assert bot.sent[-1] == ("TOPIC", "#plain", new_topic("Ei oppeja", DOOR_1, VIDEO_1))
+
+    def test_op_later_with_the_video_already_there_sets_nothing(self, setup):
+        bot, command, clock, poster = setup
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        set_topic_by_someone(bot, "#plain", new_topic("Ei oppeja", DOOR_1, VIDEO_1))
+        sent = len(bot.sent)
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        assert len(bot.sent) == sent

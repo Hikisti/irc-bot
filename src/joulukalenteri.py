@@ -43,7 +43,8 @@ DOOR_RE = re.compile(r"Luukku\s+(\d+)", re.I)
 PRIZE_RE = re.compile(r"Palkintona\s+(.+)", re.I | re.S)
 ENTRY_LINK_TEXT = "osallistu arvontaan"
 OPENING_RE = re.compile(r"Luukku\s+(\d+)\s+aukeaa\s+(\d{1,2})\.\s*(\d{1,2})\.?\s+klo\s+(\d{1,2})(?:[.:](\d{2}))?", re.I)
-# The door at the front of a topic, as door_topic() writes it, and the " | " that joins it to the rest.
+# The door at the front of a topic, as door_topic() writes it (with or without its video, the last link of the
+# part), and the " | " that joins it to the rest.
 TOPIC_DOOR_RE = re.compile(r"^Luukku \d+: .*?https://\S+(?: \| |$)")
 
 
@@ -178,16 +179,22 @@ def opening_message(number, opening, previous_door, previous_video=None):
             f"{_video_part(previous_video)}")
 
 
-def door_topic(door):
+def door_topic(door, video=None):
     prize = f"{_short_prize(door.prize)} " if door.prize else ""
-    return f"Luukku {door.number}: {prize}{door.link}"
+    # No " | " inside the door's part: TOPIC_DOOR_RE finds its end by the first one after a link.
+    video_part = f" Video: {video}" if video else ""
+    return f"Luukku {door.number}: {prize}{door.link}{video_part}"
 
 
-def new_topic(old_topic, door):
-    """The topic with `door` at the front: the previous door, if the bot put one there, is replaced, and the
-    rest of the topic is kept as it was (its end is cut if the whole would be too long for the server)."""
+def new_topic(old_topic, door, video=None):
+    """The topic with `door` (and its video, if known) at the front: the previous door, if the bot put one
+    there, is replaced, and the rest of the topic is kept as it was (its end is cut if the whole would be too
+    long for the server). A door too long for the topic with its video goes in without it."""
     rest = TOPIC_DOOR_RE.sub("", old_topic or "", count=1).strip()
-    topic = f"{door_topic(door)} | {rest}" if rest else door_topic(door)
+    front = door_topic(door, video)
+    if len(front.encode("utf-8")) > TOPIC_MAX_BYTES:
+        front = door_topic(door)
+    topic = f"{front} | {rest}" if rest else front
     encoded = topic.encode("utf-8")
     if len(encoded) > TOPIC_MAX_BYTES:
         topic = encoded[:TOPIC_MAX_BYTES].decode("utf-8", "ignore").rstrip()
@@ -197,6 +204,14 @@ def new_topic(old_topic, door):
 def topic_has_door(topic, number):
     """Whether the topic already starts with door `number`: after a restart, a sign it was posted already."""
     return (topic or "").startswith(f"Luukku {number}: ")
+
+
+def topic_needs_video(topic, number, video):
+    """Whether a topic that starts with door `number` still lacks its video."""
+    if not video or not topic_has_door(topic, number):
+        return False
+    front = TOPIC_DOOR_RE.match(topic)
+    return front is not None and video not in front.group(0)
 
 
 class JoulukalenteriCommand(BaseCommand):
@@ -296,6 +311,7 @@ class JoulukalenteriPoster:
         self._next_read = None  # no page or feed read before this
         self._opening = None  # today's opening time as last read, so a changed one is logged once
         self._door = None  # the door this poster last posted, for the topic when op comes later
+        self._video = None  # (door number, video link) last found, for the topic
         self._was_op = {}  # channel -> whether the bot had op at the last check
 
     def start(self):
@@ -340,9 +356,13 @@ class JoulukalenteriPoster:
             self._next_read = now + read_interval(now, self._known_opening(now, number))
             self._post_video(now, number, waiting_video)
 
+    def _known_video(self, number):
+        return self._video[1] if self._video is not None and self._video[0] == number else None
+
     def _topic_on_op(self, number):
-        """Puts today's posted door in the topic of each channel where the bot has just gained op, unless it is
-        there already. Only on the change to op: an edit that later takes the door out is left alone."""
+        """Puts today's posted door, with its video if known, in the topic of each channel where the bot has
+        just gained op, unless it is there already. Only on the change to op: an edit that later takes the door
+        out is left alone."""
         state = self.irc_bot.channel_state
         for channel in self.channels:
             op = state.is_op(channel)
@@ -351,10 +371,11 @@ class JoulukalenteriPoster:
             door = self._door
             if not gained or number is None or door is None or door.number != number:
                 continue
-            if topic_has_door(state.topic(channel), number):
+            topic, video = state.topic(channel), self._known_video(number)
+            if topic_has_door(topic, number) and not topic_needs_video(topic, number, video):
                 continue
             print(f"Joulukalenteri: {channel}: got op, putting luukku {number} in the topic")
-            self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door))
+            self.irc_bot.set_topic(channel, new_topic(topic, door, video))
 
     def _known_opening(self, now, number):
         """Today's opening time as last read, or the default when none has been read today."""
@@ -385,6 +406,9 @@ class JoulukalenteriPoster:
             return
         video = self.command.video_for(number, now) if needs_video else None
         self._door = door
+        if video:
+            self._video = (number, video)
+        topic_video = video or self._known_video(number)  # a video posted ahead of a late door goes in too
         for channel in channels:
             self._posted[channel] = number
             with_video = video if channel in needs_video else None
@@ -393,7 +417,7 @@ class JoulukalenteriPoster:
             print(f"Joulukalenteri: {channel}: posting luukku {number}{' with its video' if with_video else ''}")
             self.irc_bot.send_message(channel, door_message(door, with_video))
             if state.is_op(channel):
-                self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door))
+                self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door, topic_video))
             else:
                 print(f"Joulukalenteri: {channel}: no op, topic left as it is")
 
@@ -401,8 +425,17 @@ class JoulukalenteriPoster:
         video = self.command.video_for(number, now)
         if video is None:
             return  # not out yet; a later read looks again
+        self._video = (number, video)
+        state = self.irc_bot.channel_state
         for channel in channels:
             self._video_posted[channel] = number
             ahead = " ahead of its door" if door_missing else ""
             print(f"Joulukalenteri: {channel}: posting luukku {number}'s video{ahead}")
             self.irc_bot.send_message(channel, video_message(number, video, door_missing))
+            # The door already in the topic gets its video, where the topic still starts with it.
+            topic = state.topic(channel)
+            door = self._door
+            if (not door_missing and door is not None and door.number == number and state.is_op(channel)
+                    and topic_needs_video(topic, number, video)):
+                print(f"Joulukalenteri: {channel}: adding luukku {number}'s video to the topic")
+                self.irc_bot.set_topic(channel, new_topic(topic, door, video))
