@@ -23,7 +23,9 @@ from joulukalenteri import (
     parse_page,
     read_interval,
     todays_door_number,
+    video_message,
 )
+from joulukalenteri_video import FEED_URL, parse_videos
 
 LINK = "https://gleam.io/71RKr/io-techin-tekniikkajoulukalenteri-2026-luukku-1"
 
@@ -213,15 +215,64 @@ class TestNewTopic:
         topic.encode("utf-8").decode("utf-8")  # not cut inside a character
 
 
-def fetching(command, html=DOOR_1_PAGE, error=None):
-    """A session whose every response carries `html`: as the page's text, and as the REST API's content.rendered
-    (read when asked, so a test that changes `text` changes both)."""
-    response = MagicMock(text=html)
-    response.json.side_effect = lambda: [{"content": {"rendered": response.text}}]
-    command.session = MagicMock()
-    command.session.get.return_value = response
-    if error:
-        command.session.get.side_effect = error
+VIDEO_1 = "https://youtu.be/3cIJascN-ss"
+
+
+def video_feed(*videos):
+    """The channel's feed as it was on 1.12.2026, with `videos` as (title, video id, published) entries in front of
+    an unrelated video, newest first as YouTube lists them."""
+    entries = "".join(
+        f"""<entry><id>yt:video:{video_id}</id><yt:videoId>{video_id}</yt:videoId>
+<yt:channelId>UCWVmpLlFWYD-ZMNdbw2hJzw</yt:channelId><title>{title}</title>
+<link rel="alternate" href="https://www.youtube.com/watch?v={video_id}"/>
+<published>{published}</published><updated>{published}</updated></entry>
+"""
+        for title, video_id, published in (*videos, ("Tekniikkapodcast (48/2026)", "m70-hCii2Tc",
+                                                     "2026-11-27T15:06:33+00:00"))
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/"
+ xmlns="http://www.w3.org/2005/Atom"><title>io-tech</title>
+{entries}</feed>"""
+
+
+DOOR_1_VIDEO = ("io-tech joulukalenteri - LUUKKU 1", "3cIJascN-ss", "2026-12-01T08:00:18+00:00")
+DOOR_1_FEED = video_feed(DOOR_1_VIDEO)
+
+
+class FakeSite:
+    """io-tech's REST API and page, both carrying `html`, and the YouTube feed `feed` (no calendar video by
+    default). `error` is raised by every read, and `status` is every answer's HTTP status."""
+    def __init__(self, html=DOOR_1_PAGE, feed=None, error=None):
+        self.html = html
+        self.feed = feed if feed is not None else video_feed()
+        self.error = error
+        self.status = 200
+        self.get = MagicMock(side_effect=self._get)
+
+    def _get(self, url, params=None, timeout=None):
+        if self.error:
+            raise self.error
+        response = MagicMock(status_code=self.status)
+        if self.status >= 400:
+            response.raise_for_status.side_effect = requests.exceptions.HTTPError(str(self.status))
+        if url == API_URL:
+            response.json.return_value = [{"content": {"rendered": self.html}}]
+        elif url == PAGE_URL:
+            response.text = self.html
+        elif url == FEED_URL:
+            response.text = self.feed
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return response
+
+    def reads(self, url):
+        return sum(call.args[0] == url for call in self.get.call_args_list)
+
+
+def fetching(command, html=DOOR_1_PAGE, error=None, feed=None):
+    command.site = FakeSite(html, feed=feed, error=error)
+    command.session = MagicMock(get=command.site.get)
     return command
 
 
@@ -292,7 +343,7 @@ class TestCommand:
 
     def test_an_error_status_is_an_error_line(self):
         command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 13)))
-        command.session.get.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("503")
+        command.site.status = 503
         assert command.execute("").startswith("Error:")
 
 
@@ -426,14 +477,14 @@ class TestPoster:
         clock.now = helsinki(1, 10, 1)
         poster.tick()
         assert len(bot.sent) == 3
-        assert command.session.get.call_count == 1
+        assert command.site.reads(API_URL) == 1
 
     def test_waits_for_the_page_to_show_todays_door(self, setup):
         bot, command, clock, poster = setup
         clock.now = helsinki(2, 10)
         poster.tick()
         assert bot.sent == []
-        command.session.get.return_value.text = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
+        command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
         clock.now = helsinki(2, 10, 4)
         poster.tick()
         assert bot.sent[0] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
@@ -441,7 +492,7 @@ class TestPoster:
     def test_a_later_time_on_the_page_is_waited_for(self, setup, capsys):
         bot, command, clock, poster = setup
         door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
-        command.session.get.return_value.text = page(
+        command.site.html = page(
             (2, "Palkintona Hiiri", door_2.link), opening="Luukku 2 </strong>aukeaa 2.12. klo 12")
         for now in (helsinki(2, 10), helsinki(2, 11, 59)):
             clock.now = now
@@ -454,17 +505,17 @@ class TestPoster:
 
     def test_a_door_that_goes_up_late_is_still_posted(self, setup):
         bot, command, clock, poster = setup
-        command.session.get.return_value.text = page()
+        command.site.html = page()
         clock.now = helsinki(2, 10)
         poster.tick()
-        command.session.get.return_value.text = page((2, None, "https://gleam.io/b/luukku-2"))
+        command.site.html = page((2, None, "https://gleam.io/b/luukku-2"))
         clock.now = helsinki(2, 15)
         poster.tick()
         assert bot.sent[0] == ("PRIVMSG", "#op", door_message(Door(2, None, "https://gleam.io/b/luukku-2")))
 
     def test_from_the_opening_the_page_is_read_every_minute(self, setup):
         bot, command, clock, poster = setup
-        command.session.get.return_value.text = page()
+        command.site.html = page()
         for minute in range(0, 5):
             clock.now = helsinki(2, 10, minute)
             poster.tick()
@@ -475,7 +526,7 @@ class TestPoster:
         clock.now = helsinki(1, 10)
         poster.tick()
         bot.channel_state.observe(f":Bot!u@h TOPIC #op :{new_topic('Tervetuloa', DOOR_1)}", "Bot")
-        command.session.get.return_value.text = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
+        command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
         clock.now = helsinki(2, 10)
         poster.tick()
         assert bot.sent[-2] == ("TOPIC", "#op", "Luukku 2: Hiiri https://gleam.io/b/luukku-2 | Tervetuloa")
@@ -489,10 +540,10 @@ class TestPoster:
 
     def test_after_a_failed_read_the_known_opening_time_still_counts(self, setup):
         bot, command, clock, poster = setup
-        command.session.get.return_value.text = page(opening="Luukku 2 </strong>aukeaa 2.12. klo 12")
+        command.site.html = page(opening="Luukku 2 </strong>aukeaa 2.12. klo 12")
         clock.now = helsinki(2, 11, 50)
         poster.tick()
-        command.session.get.side_effect = requests.exceptions.ConnectionError("down")
+        command.site.error = requests.exceptions.ConnectionError("down")
         assert poster._next_read == helsinki(2, 12)
         clock.now = helsinki(2, 12)
         poster.tick()
@@ -501,12 +552,12 @@ class TestPoster:
 
     def test_a_failed_read_is_logged_and_tried_again(self, setup, capsys):
         bot, command, clock, poster = setup
-        command.session.get.side_effect = requests.exceptions.ConnectionError("down")
+        command.site.error = requests.exceptions.ConnectionError("down")
         clock.now = helsinki(1, 10)
         poster.tick()
         assert bot.sent == []
         assert "Joulukalenteri: page read failed" in capsys.readouterr().out
-        command.session.get.side_effect = None
+        command.site.error = None
         clock.now = helsinki(1, 10, 1)
         poster.tick()
         assert len(bot.sent) == 3
@@ -524,3 +575,197 @@ class TestPoster:
         stop.is_set.side_effect = [False, True]
         poster.run(stop)
         stop.wait.assert_called_once_with(poster.CHECK_SECONDS)
+
+
+class TestVideos:
+    def test_the_feed_as_it_was_on_the_first_day(self):
+        assert parse_videos(DOOR_1_FEED, 2026, HELSINKI_TZ) == {1: VIDEO_1}
+
+    def test_no_calendar_video_yet(self):
+        assert parse_videos(video_feed(), 2026, HELSINKI_TZ) == {}
+
+    @pytest.mark.parametrize("title", [
+        "io-tech joulukalenteri - LUUKKU 12", "io-techin joulukalenteri: luukku 12", "Joulukalenteri – Luukku 12 (arvonta!)",
+    ])
+    def test_the_ways_the_title_can_be_written(self, title):
+        feed = video_feed((title, "abcdefghijk", "2026-12-12T08:00:00+00:00"))
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {12: "https://youtu.be/abcdefghijk"}
+
+    @pytest.mark.parametrize("title", ["Luukku 1 ilman kalenteria", "io-tech joulukalenteri 2026 traileri"])
+    def test_other_videos_are_not_doors(self, title):
+        feed = video_feed((title, "abcdefghijk", "2026-12-01T08:00:00+00:00"))
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {}
+
+    def test_last_years_video_is_not_this_years(self):
+        feed = video_feed(("io-tech joulukalenteri - LUUKKU 1", "abcdefghijk", "2025-12-01T08:00:00+00:00"))
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {}
+
+    def test_december_is_the_finnish_one(self):
+        feed = video_feed(("io-tech joulukalenteri - LUUKKU 1", "abcdefghijk", "2026-11-30T22:30:00+00:00"))
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {1: "https://youtu.be/abcdefghijk"}
+
+    def test_the_newest_of_two_wins(self):
+        feed = video_feed(("io-tech joulukalenteri - LUUKKU 1", "newnewnew11", "2026-12-01T09:00:00+00:00"),
+                          DOOR_1_VIDEO)
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {1: "https://youtu.be/newnewnew11"}
+        feed = video_feed(DOOR_1_VIDEO,
+                          ("io-tech joulukalenteri - LUUKKU 1", "oldoldold11", "2026-12-01T07:00:00+00:00"))
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {1: VIDEO_1}
+
+    @pytest.mark.parametrize("video_id, published", [
+        ("bad id here", "2026-12-01T08:00:00+00:00"), ("short", "2026-12-01T08:00:00+00:00"),
+        ("abcdefghijk", "eilen"), ("abcdefghijk", ""),
+    ])
+    def test_an_entry_with_a_bad_field_is_skipped(self, video_id, published):
+        feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", video_id, published), DOOR_1_VIDEO)
+        assert parse_videos(feed, 2026, HELSINKI_TZ) == {1: VIDEO_1}
+
+    @pytest.mark.parametrize("text", ["", "<html><body>Error 404</body></html>", "not xml at all", "<feed>"])
+    def test_something_that_is_not_the_feed_has_none(self, text):
+        assert parse_videos(text, 2026, HELSINKI_TZ) == {}
+
+    def test_the_messages(self):
+        assert door_message(DOOR_1, VIDEO_1) == f"{door_message(DOOR_1)} | Video: {VIDEO_1}"
+        assert video_message(1, VIDEO_1) == f"io-techin joulukalenteri, luukku 1 video: {VIDEO_1}"
+
+
+class TestCommandVideo:
+    def test_the_open_door_with_its_video(self):
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 13)), feed=DOOR_1_FEED)
+        assert command.execute("") == door_message(DOOR_1, VIDEO_1)
+
+    def test_the_open_door_before_its_video(self):
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 10)))
+        assert command.execute("") == door_message(DOOR_1)
+
+    def test_a_feed_that_cannot_be_read_leaves_the_video_out(self, capsys):
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 13)), feed=DOOR_1_FEED)
+        get = command.site.get.side_effect
+
+        def feed_down(url, **kwargs):
+            if url == FEED_URL:
+                raise requests.exceptions.Timeout()
+            return get(url, **kwargs)
+        command.site.get.side_effect = feed_down
+        assert command.execute("") == door_message(DOOR_1)
+        assert "video feed read failed" in capsys.readouterr().out
+
+    def test_the_feed_is_read_with_a_short_timeout(self):
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 13)), feed=DOOR_1_FEED)
+        command.execute("")
+        feed_call = next(c for c in command.site.get.call_args_list if c.args[0] == FEED_URL)
+        assert feed_call.kwargs["timeout"] == JoulukalenteriCommand.FEED_TIMEOUT_SECONDS < \
+            JoulukalenteriCommand.REQUEST_TIMEOUT_SECONDS
+
+    def test_before_the_opening_yesterdays_door_with_its_video(self):
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(2, 9)), feed=DOOR_1_FEED)
+        assert command.execute("") == (
+            "io-techin joulukalenteri: luukku 2 opens today at 10:00. Luukku 1: Samsung 27″ Odyssey OLED G6 "
+            f"G60SD QHD 360Hz Pelinäyttö is still open until then: {LINK} | Video: {VIDEO_1}"
+        )
+
+    def test_the_feed_is_not_read_when_there_is_no_door_to_show(self):
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(2, 10, 1)), feed=DOOR_1_FEED)
+        assert "is not on the page yet" in command.execute("")
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 9)), html=page(), feed=DOOR_1_FEED)
+        command.execute("")
+        assert command.site.reads(FEED_URL) == 0
+
+
+class TestPosterVideo:
+    def test_a_video_that_is_out_goes_in_the_same_line(self, setup):
+        bot, command, clock, poster = setup
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        assert bot.sent == [
+            ("PRIVMSG", "#op", door_message(DOOR_1, VIDEO_1)),
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1)),
+            ("PRIVMSG", "#plain", door_message(DOOR_1, VIDEO_1)),
+        ]
+        for minute in range(1, 30):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert len(bot.sent) == 3
+        assert command.site.reads(FEED_URL) == 1
+
+    def test_a_later_video_is_posted_by_itself_once(self, setup):
+        bot, command, clock, poster = setup
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        assert len(bot.sent) == 3
+        clock.now = helsinki(1, 10, 1)
+        poster.tick()
+        assert len(bot.sent) == 3
+        command.site.feed = DOOR_1_FEED
+        for minute in range(2, 10):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert bot.sent[3:] == [
+            ("PRIVMSG", "#op", video_message(1, VIDEO_1)),
+            ("PRIVMSG", "#plain", video_message(1, VIDEO_1)),
+        ]
+        assert command.site.reads(API_URL) == 1  # the page is not read again for the video
+
+    def test_the_feed_is_read_every_minute_then_every_fifteen(self, setup):
+        bot, command, clock, poster = setup
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        for minute in range(1, 5):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert command.site.reads(FEED_URL) == 5
+        for minute in range(0, 31):
+            clock.now = helsinki(1, 13, minute)
+            poster.tick()
+        assert command.site.reads(FEED_URL) == 5 + 3  # 13:00, 13:15, 13:30
+
+    def test_no_video_is_looked_for_after_the_read_hours(self, setup):
+        bot, command, clock, poster = setup
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 20)
+        poster.tick()
+        assert len(bot.sent) == 3
+
+    def test_a_video_before_its_door_waits_for_the_door(self, setup):
+        bot, command, clock, poster = setup
+        command.site.html = page()
+        command.site.feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", "abcdefghijk", "2026-12-02T08:00:00+00:00"))
+        clock.now = helsinki(2, 10)
+        poster.tick()
+        assert bot.sent == []
+        command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
+        clock.now = helsinki(2, 10, 1)
+        poster.tick()
+        door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
+        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(door_2, "https://youtu.be/abcdefghijk"))
+
+    def test_a_feed_that_cannot_be_read_does_not_hold_up_the_door(self, setup):
+        bot, command, clock, poster = setup
+        command.site.feed = "<html>Error 500</html>"
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(DOOR_1))
+
+    def test_after_a_restart_with_the_door_in_the_topic_no_video_is_posted(self, setup):
+        bot, command, clock, poster = setup
+        bot.join("#op", op=True, topic=new_topic("Tervetuloa", DOOR_1))
+        bot.join("#plain", topic=new_topic("Ei oppeja", DOOR_1))
+        command.site.feed = DOOR_1_FEED
+        for minute in range(0, 30):
+            clock.now = helsinki(1, 11, minute)
+            poster.tick()
+        assert bot.sent == []
+        assert command.site.get.call_count == 0
+
+    def test_the_next_day_waits_for_the_next_video(self, setup):
+        bot, command, clock, poster = setup
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
+        clock.now = helsinki(2, 10)
+        poster.tick()
+        assert bot.sent[3] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))

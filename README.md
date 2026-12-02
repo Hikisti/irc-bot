@@ -326,6 +326,14 @@ the topic (`Luukku 1: <prize> <link> | <the rest of the topic>`), replacing the 
 keeping the rest. A channel whose topic already starts with today's door, after a restart, is not posted
 to again.
 
+Each door also gets a video on io-tech's YouTube channel (`io-tech joulukalenteri - LUUKKU N`), found in
+the channel's public RSS feed. When it is out, the command and the door post end with
+`| Video: https://youtu.be/...`; the command does the same for yesterday's door before the opening. If the
+video is not out when the door is posted, the bot keeps reading the feed on the same schedule as the page,
+until 20:00, and posts `io-techin joulukalenteri, luukku N video: <link>` by itself when it comes. The topic
+gets no video. A feed that cannot be read just leaves the video out. After a restart, a channel whose topic
+already has today's door gets no video post either, since the bot cannot tell whether it was sent.
+
 The bot also watches every message for `http(s)://` links and replies with the page title,
 unless the domain is blacklisted (see `BLACKLISTED_DOMAINS` in `src/url_fetcher.py`). The fetch only goes
 to public addresses: a link to the machine the bot runs on or to a private network (`localhost`, `10.x`,
