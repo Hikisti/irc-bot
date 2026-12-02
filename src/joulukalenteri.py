@@ -281,7 +281,9 @@ class JoulukalenteriPoster:
     schedule and the video is posted by itself when it comes. A door still missing VIDEO_ALONE_AFTER past its
     opening does not hold up its video, which is then posted first. Once a day per channel; a channel whose topic
     already starts with today's door (a restart after the post) is skipped, video included, since whether it was
-    posted cannot be told and posting it twice is the worse mistake."""
+    posted cannot be told and posting it twice is the worse mistake. When the bot gains op in a channel after the
+    door was posted, the door goes in the topic then, unless it is there already. An edit that takes it out
+    later is left alone, so the bot never fights over the topic."""
     CHECK_SECONDS = 60
 
     def __init__(self, irc_bot, command, channels, clock=None):
@@ -293,6 +295,8 @@ class JoulukalenteriPoster:
         self._video_posted = {}  # channel -> the door number whose video was last posted there
         self._next_read = None  # no page or feed read before this
         self._opening = None  # today's opening time as last read, so a changed one is logged once
+        self._door = None  # the door this poster last posted, for the topic when op comes later
+        self._was_op = {}  # channel -> whether the bot had op at the last check
 
     def start(self):
         threading.Thread(target=self.run, args=(threading.Event(),), daemon=True).start()
@@ -311,6 +315,7 @@ class JoulukalenteriPoster:
 
     def _check(self):
         now = self.clock().astimezone(HELSINKI_TZ)
+        self._topic_on_op(todays_door_number(now))
         if not in_read_hours(now):
             return
         number = todays_door_number(now)
@@ -334,6 +339,22 @@ class JoulukalenteriPoster:
         else:
             self._next_read = now + read_interval(now, self._known_opening(now, number))
             self._post_video(now, number, waiting_video)
+
+    def _topic_on_op(self, number):
+        """Puts today's posted door in the topic of each channel where the bot has just gained op, unless it is
+        there already. Only on the change to op: an edit that later takes the door out is left alone."""
+        state = self.irc_bot.channel_state
+        for channel in self.channels:
+            op = state.is_op(channel)
+            gained = op and not self._was_op.get(channel, False)
+            self._was_op[channel] = op
+            door = self._door
+            if not gained or number is None or door is None or door.number != number:
+                continue
+            if topic_has_door(state.topic(channel), number):
+                continue
+            print(f"Joulukalenteri: {channel}: got op, putting luukku {number} in the topic")
+            self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door))
 
     def _known_opening(self, now, number):
         """Today's opening time as last read, or the default when none has been read today."""
@@ -363,6 +384,7 @@ class JoulukalenteriPoster:
                 self._post_video(now, number, needs_video, door_missing=True)
             return
         video = self.command.video_for(number, now) if needs_video else None
+        self._door = door
         for channel in channels:
             self._posted[channel] = number
             with_video = video if channel in needs_video else None

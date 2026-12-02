@@ -323,7 +323,8 @@ every channel that has the command, once the door is on the page and its opening
 the page every 15 minutes from 06:00 to 20:00, and every minute for two hours from the opening (the page
 is edited by hand, so the door can go up late). Where the bot has op, it also puts the door at the front of
 the topic (`Luukku 1: <prize> <link> | <the rest of the topic>`), replacing the previous day's door and
-keeping the rest. A channel whose topic already starts with today's door, after a restart, is not posted
+keeping the rest. If it gets op only later that day, it adds the door then, unless the topic has it already;
+an edit that takes the door out afterwards is left alone. A channel whose topic already starts with today's door, after a restart, is not posted
 to again.
 
 Each door also gets a video on io-tech's YouTube channel (`io-tech joulukalenteri - LUUKKU N`), found in

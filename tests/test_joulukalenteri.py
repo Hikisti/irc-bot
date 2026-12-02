@@ -824,3 +824,96 @@ class TestPosterVideo:
         clock.now = helsinki(2, 10)
         poster.tick()
         assert bot.sent[3] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
+
+
+def give_op(bot, channel, op=True):
+    bot.channel_state.observe(f":Q!TheQBot@CServe.quakenet.org MODE {channel} {'+' if op else '-'}o Bot", "Bot")
+
+
+def set_topic_by_someone(bot, channel, topic):
+    bot.channel_state.observe(f":someone!u@h TOPIC {channel} :{topic}", "Bot")
+
+
+class TestTopicOnOp:
+    def posted_without_op(self, setup):
+        bot, command, clock, poster = setup
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        assert ("PRIVMSG", "#plain", door_message(DOOR_1)) in bot.sent
+        assert not any(kind == "TOPIC" and channel == "#plain" for kind, channel, _ in bot.sent)
+        return bot, command, clock, poster
+
+    def topics(self, bot, channel):
+        return [text for kind, target, text in bot.sent if kind == "TOPIC" and target == channel]
+
+    def test_op_later_puts_the_door_in_front_of_the_topic(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        assert self.topics(bot, "#plain") == [new_topic("Ei oppeja", DOOR_1)]
+        assert self.topics(bot, "#plain")[0] == f"Luukku 1: Samsung 27″ Odyssey OLED G6 G60SD QHD 360Hz Pelinäyttö {LINK} | Ei oppeja"
+
+    def test_op_after_the_read_hours_still_counts(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 23, 30)
+        poster.tick()
+        assert self.topics(bot, "#plain") == [new_topic("Ei oppeja", DOOR_1)]
+
+    def test_a_topic_with_the_door_already_is_left_alone(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        set_topic_by_someone(bot, "#plain", new_topic("Ei oppeja", DOOR_1))
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        assert self.topics(bot, "#plain") == []
+
+    def test_an_edit_that_drops_the_door_is_not_undone(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        set_topic_by_someone(bot, "#plain", "Ei luukkuja kiitos")
+        for minute in range(1, 30):
+            clock.now = helsinki(1, 13, minute)
+            poster.tick()
+        assert len(self.topics(bot, "#plain")) == 1
+
+    def test_op_lost_and_got_again_puts_it_back(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 13)
+        poster.tick()
+        set_topic_by_someone(bot, "#plain", "Ei luukkuja kiitos")
+        give_op(bot, "#plain", op=False)
+        clock.now = helsinki(1, 14)
+        poster.tick()
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 15)
+        poster.tick()
+        assert self.topics(bot, "#plain")[-1] == new_topic("Ei luukkuja kiitos", DOOR_1)
+
+    def test_the_channel_where_the_door_was_set_at_posting_is_not_set_again(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        for minute in range(1, 10):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert len(self.topics(bot, "#op")) == 1
+
+    def test_op_before_the_door_is_posted_waits_for_the_post(self, setup):
+        bot, command, clock, poster = setup
+        give_op(bot, "#plain")
+        clock.now = helsinki(1, 9, 30)
+        poster.tick()
+        assert bot.sent == []
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        assert self.topics(bot, "#plain") == [new_topic("Ei oppeja", DOOR_1)]
+
+    def test_yesterdays_door_is_not_put_in_the_topic_the_next_morning(self, setup):
+        bot, command, clock, poster = self.posted_without_op(setup)
+        give_op(bot, "#plain")
+        clock.now = helsinki(2, 8)
+        poster.tick()
+        assert self.topics(bot, "#plain") == []
