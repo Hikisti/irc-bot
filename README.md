@@ -330,8 +330,10 @@ Each door also gets a video on io-tech's YouTube channel (`io-tech joulukalenter
 the channel's public RSS feed. When it is out, the command and the door post end with
 `| Video: https://youtu.be/...`; the command does the same for yesterday's door before the opening. If the
 video is not out when the door is posted, the bot keeps reading the feed on the same schedule as the page,
-until 20:00, and posts `io-techin joulukalenteri, luukku N video: <link>` by itself when it comes. The topic
-gets no video. A feed that cannot be read just leaves the video out. After a restart, a channel whose topic
+until 20:00, and posts `io-techin joulukalenteri, luukku N video: <link>` by itself when it comes. A door
+still missing from the page 30 minutes after its opening does not hold up its video: the video is posted
+first, saying the door is not on the page yet, and the door follows without it when it goes up; the
+command's "not on the page yet" reply also gives the video. The topic gets no video. A feed that cannot be read just leaves the video out. After a restart, a channel whose topic
 already has today's door gets no video post either, since the bot cannot tell whether it was sent.
 
 The bot also watches every message for `http(s)://` links and replies with the page title,

@@ -664,9 +664,15 @@ class TestCommandVideo:
             f"G60SD QHD 360Hz Pelinäyttö is still open until then: {LINK} | Video: {VIDEO_1}"
         )
 
-    def test_the_feed_is_not_read_when_there_is_no_door_to_show(self):
-        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(2, 10, 1)), feed=DOOR_1_FEED)
-        assert "is not on the page yet" in command.execute("")
+    def test_a_door_not_on_the_page_yet_with_its_video(self):
+        feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", "abcdefghijk", "2026-12-02T08:00:00+00:00"))
+        command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(2, 10, 1)), feed=feed)
+        assert command.execute("") == (
+            "io-techin joulukalenteri: luukku 2 is not on the page yet: https://www.io-tech.fi/joulukalenteri/"
+            " | Video: https://youtu.be/abcdefghijk"
+        )
+
+    def test_the_feed_is_not_read_before_the_opening_without_yesterdays_door(self):
         command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 9)), html=page(), feed=DOOR_1_FEED)
         command.execute("")
         assert command.site.reads(FEED_URL) == 0
@@ -729,18 +735,67 @@ class TestPosterVideo:
         poster.tick()
         assert len(bot.sent) == 3
 
-    def test_a_video_before_its_door_waits_for_the_door(self, setup):
+    def test_a_video_before_its_door_waits_for_the_door_for_half_an_hour(self, setup):
         bot, command, clock, poster = setup
         command.site.html = page()
         command.site.feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", "abcdefghijk", "2026-12-02T08:00:00+00:00"))
-        clock.now = helsinki(2, 10)
-        poster.tick()
+        for minute in range(0, 29):
+            clock.now = helsinki(2, 10, minute)
+            poster.tick()
         assert bot.sent == []
+        assert command.site.reads(FEED_URL) == 0
         command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
-        clock.now = helsinki(2, 10, 1)
+        clock.now = helsinki(2, 10, 29)
         poster.tick()
         door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
         assert bot.sent[0] == ("PRIVMSG", "#op", door_message(door_2, "https://youtu.be/abcdefghijk"))
+
+    def test_a_door_late_by_half_an_hour_does_not_hold_up_its_video(self, setup):
+        bot, command, clock, poster = setup
+        video_2 = "https://youtu.be/abcdefghijk"
+        command.site.html = page()
+        command.site.feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", "abcdefghijk", "2026-12-02T08:00:00+00:00"))
+        for minute in range(0, 35):
+            clock.now = helsinki(2, 10, minute)
+            poster.tick()
+        assert bot.sent == [
+            ("PRIVMSG", "#op", video_message(2, video_2, door_missing=True)),
+            ("PRIVMSG", "#plain", video_message(2, video_2, door_missing=True)),
+        ]
+        assert video_message(2, video_2, door_missing=True) == (
+            f"io-techin joulukalenteri, luukku 2 video: {video_2} "
+            "(the door is not on the page yet: https://www.io-tech.fi/joulukalenteri/)"
+        )
+        door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
+        command.site.html = page((2, "Palkintona Hiiri", door_2.link))
+        for minute in range(35, 50):
+            clock.now = helsinki(2, 10, minute)
+            poster.tick()
+        assert bot.sent[2:] == [
+            ("PRIVMSG", "#op", door_message(door_2)),
+            ("TOPIC", "#op", new_topic("Tervetuloa", door_2)),
+            ("PRIVMSG", "#plain", door_message(door_2)),
+        ]
+
+    def test_a_late_door_without_a_video_posts_nothing(self, setup):
+        bot, command, clock, poster = setup
+        command.site.html = page()
+        for minute in range(0, 59):
+            clock.now = helsinki(2, 10, minute)
+            poster.tick()
+        assert bot.sent == []
+
+    def test_a_late_door_counts_from_the_announced_opening(self, setup):
+        bot, command, clock, poster = setup
+        command.site.html = page(opening="Luukku 2 </strong>aukeaa 2.12. klo 12")
+        command.site.feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", "abcdefghijk", "2026-12-02T08:00:00+00:00"))
+        for now in (helsinki(2, 10, 30), helsinki(2, 12), helsinki(2, 12, 29)):
+            clock.now = now
+            poster.tick()
+        assert bot.sent == []
+        clock.now = helsinki(2, 12, 30)
+        poster.tick()
+        assert len(bot.sent) == 2
 
     def test_a_feed_that_cannot_be_read_does_not_hold_up_the_door(self, setup):
         bot, command, clock, poster = setup
