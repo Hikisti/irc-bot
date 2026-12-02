@@ -3,9 +3,12 @@ from unittest.mock import MagicMock
 
 import pytest
 import requests
+from tests.conftest import make_json_response
 
 from channel_state import ChannelState
 from joulukalenteri import (
+    API_URL,
+    PAGE_URL,
     HELSINKI_TZ,
     TOPIC_MAX_BYTES,
     Door,
@@ -211,7 +214,10 @@ class TestNewTopic:
 
 
 def fetching(command, html=DOOR_1_PAGE, error=None):
+    """A session whose every response carries `html`: as the page's text, and as the REST API's content.rendered
+    (read when asked, so a test that changes `text` changes both)."""
     response = MagicMock(text=html)
+    response.json.side_effect = lambda: [{"content": {"rendered": response.text}}]
     command.session = MagicMock()
     command.session.get.return_value = response
     if error:
@@ -288,6 +294,61 @@ class TestCommand:
         command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(1, 13)))
         command.session.get.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("503")
         assert command.execute("").startswith("Error:")
+
+
+def site(api, page_html=DOOR_1_PAGE):
+    """A session where the REST API answers with `api` (a response, or an exception to raise) and the page with
+    `page_html`."""
+    def get(url, **kwargs):
+        if url == API_URL:
+            if isinstance(api, Exception):
+                raise api
+            return api
+        assert url == PAGE_URL
+        return MagicMock(text=page_html)
+    return MagicMock(get=MagicMock(side_effect=get))
+
+
+class TestFetch:
+    def now(self):
+        return helsinki(1, 13)
+
+    def test_the_rest_api_is_read_for_the_post_body(self):
+        command = fetching(JoulukalenteriCommand())
+        assert command.fetch_page(self.now()).doors == [DOOR_1]
+        command.session.get.assert_called_once()
+        url = command.session.get.call_args.args[0]
+        params = command.session.get.call_args.kwargs["params"]
+        assert url == API_URL
+        assert params == {"slug": "joulukalenteri", "_fields": "content.rendered"}
+
+    def test_an_api_turned_off_falls_back_to_the_page(self, capsys):
+        command = JoulukalenteriCommand()
+        command.session = site(make_json_response({"code": "rest_disabled"}, status_code=401))
+        assert command.fetch_page(self.now()).doors == [DOOR_1]
+        assert [c.args[0] for c in command.session.get.call_args_list] == [API_URL, PAGE_URL]
+        assert "REST API unusable" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("body", [[], {}, [{}], [{"content": {"rendered": None}}], "<html>"])
+    def test_an_unexpected_answer_falls_back_to_the_page(self, body):
+        command = JoulukalenteriCommand()
+        command.session = site(make_json_response(body))
+        assert command.fetch_page(self.now()).doors == [DOOR_1]
+
+    def test_an_answer_that_is_not_json_falls_back_to_the_page(self):
+        response = make_json_response(None)
+        response.json.side_effect = requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
+        command = JoulukalenteriCommand()
+        command.session = site(response)
+        assert command.fetch_page(self.now()).doors == [DOOR_1]
+
+    @pytest.mark.parametrize("error", [requests.exceptions.Timeout(), requests.exceptions.ConnectionError()])
+    def test_a_site_that_does_not_answer_is_not_waited_for_twice(self, error):
+        command = JoulukalenteriCommand()
+        command.session = site(error)
+        with pytest.raises(type(error)):
+            command.fetch_page(self.now())
+        command.session.get.assert_called_once()
 
 
 class FakeBot:

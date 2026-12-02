@@ -11,6 +11,7 @@ import traceback
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
+import requests
 from bs4 import BeautifulSoup
 
 from base_command import BaseCommand
@@ -18,6 +19,10 @@ from http_session import make_session
 from request_errors import format_request_error
 
 PAGE_URL = "https://www.io-tech.fi/joulukalenteri/"
+# WordPress's REST API gives the same server-rendered post body (doors still hidden by date) without the theme:
+# about 2 KB instead of 140 KB, and no sidebar or menu text for the parser to mistake for a door.
+API_URL = "https://www.io-tech.fi/wp-json/wp/v2/pages"
+API_PARAMS = {"slug": "joulukalenteri", "_fields": "content.rendered"}
 HELSINKI_TZ = ZoneInfo("Europe/Helsinki")
 FIRST_DOOR, LAST_DOOR = 1, 24
 DEFAULT_OPENING = datetime.time(10, 0)  # what the page has said every year; used when it says nothing for today
@@ -192,10 +197,31 @@ class JoulukalenteriCommand(BaseCommand):
         self.clock = clock or (lambda: datetime.datetime.now(HELSINKI_TZ))
 
     def fetch_page(self, now):
-        """The page as read now; raises when it cannot be read."""
+        """The page as read now, from the REST API or, when the API answers with anything unusable, from the
+        page itself; raises when it cannot be read. A timeout or a connection error is raised at once: the site
+        is down, and trying the page as well would only double the wait."""
+        try:
+            html = self._fetch_api_html()
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            raise
+        except Exception as e:
+            print(f"Joulukalenteri: REST API unusable ({e}), reading the page")
+            html = self._fetch_page_html()
+        return parse_page(html, now.astimezone(HELSINKI_TZ).year)
+
+    def _fetch_api_html(self):
+        response = self.session.get(API_URL, params=API_PARAMS, timeout=self.REQUEST_TIMEOUT_SECONDS)
+        response.raise_for_status()
+        pages = response.json()
+        html = pages[0]["content"]["rendered"] if isinstance(pages, list) and pages else None
+        if not isinstance(html, str):
+            raise ValueError("no content.rendered in the response")
+        return html
+
+    def _fetch_page_html(self):
         response = self.session.get(PAGE_URL, timeout=self.REQUEST_TIMEOUT_SECONDS)
         response.raise_for_status()
-        return parse_page(response.text, now.astimezone(HELSINKI_TZ).year)
+        return response.text
 
     def execute(self, args=None) -> str:
         now = self.clock()
