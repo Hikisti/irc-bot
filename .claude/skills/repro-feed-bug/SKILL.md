@@ -100,7 +100,10 @@ line, and `tools/journal_report.py` then reads it (with a test in `tests/test_jo
    `tools/logs/`), and feeds each game's final play-by-play to the tracker goal by goal, one goal
    more per poll, then twice final. Every goal must be announced once, nothing held, nothing
    retracted. Run it with the fix and note the counts (games, goals). The recent commits replayed
-   from one night (14 games) to the whole season so far (128).
+   from one night (14 games) to the whole season so far (315). Fetch through the tracker's own
+   helpers (`_fetch_scores`, `_fetch_play_by_play`, `_fetch_concurrently`, as `tools/goal_check.py`
+   does), not `urllib`: the NHL API answers a bare client with 403. Cache the responses in the
+   scratchpad so a rerun after a timeout fetches only what failed.
 4. Lint, the full suite, and coverage on the touched modules not lower than before.
 
 ## 7. Evidence
