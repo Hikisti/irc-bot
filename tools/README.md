@@ -105,6 +105,20 @@ The repository is public. The scripts only print public sports data. Do not hard
 user names, hostnames, keys or addresses in them, and do not commit their logs (`*.log` is ignored;
 keep it that way).
 
+### `lock_check.py` - the locks against pip-compile's output
+
+Run by CI (the `Lock check` job of `ci-cd.yml`, which the deploy waits for). It compiles each lock again in a
+scratch folder from its `.in` file, with every hash read fresh from PyPI, and fails when a lock has a line
+other than a hashed pin, a package pip-compile would not write or would add, another version, or a hash
+PyPI does not list for that version. A hash PyPI added since (a wheel uploaded after the release) is not a
+difference. It needs pip-tools from `requirements-tools.txt`, in a venv of its own:
+
+    python3.14 -m venv .venv-tools && .venv-tools/bin/pip install --require-hashes --only-binary=:all: -r requirements-tools.txt
+    .venv-tools/bin/python tools/lock_check.py
+
+Exit 0 = every lock matches, 1 = a difference (listed), 2 = pip-compile failed (PyPI unreachable). The lock
+tests (`tests/test_requirements.py`) use its parser, which reads a lock the way pip does.
+
 ### `start_extras.py` - the probes start themselves on big game days
 
 Run once a day by a timer on the server (installed by hand, see the private deploy notes). It reads

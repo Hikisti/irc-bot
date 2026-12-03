@@ -35,9 +35,29 @@ jobs:
       - name: Run tests
         run: pytest
 
+  locks:
+    name: Lock check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+
+      # pip-tools from its own hashed lock, so the tool that checks the locks is pinned the same way (#102).
+      - name: Install pip-tools
+        run: 'pip install --require-hashes --only-binary=:all: -r requirements-tools.txt'
+
+      # Each lock is what pip-compile writes from its .in file: a hand-edited pin, package or hash stands out,
+      # however long a grouped Dependabot diff is.
+      - name: Check the locks
+        run: python tools/lock_check.py
+
   deploy:
     name: Deploy
-    needs: test
+    needs: [test, locks]
     runs-on: ubuntu-latest
     # Only for real pushes to main, or a manual re-run on main - never for PRs
     # (including from forks, which can't see the deploy secrets anyway).
@@ -60,6 +80,7 @@ jobs:
             set -e
             cd "${{ secrets.DEPLOY_PATH }}"
             # The commit this run tested, not whatever main points at by the time the deploy starts (#86).
+            previous=$(git rev-parse HEAD)
             git fetch origin main
             git reset --hard "${{ github.sha }}"
             # A restart drops every channel and stops any running tracker, so a push that changes only files
@@ -85,8 +106,15 @@ jobs:
             # interpreter directly instead, which isn't affected.
             # The lock's hashes bind every package file. --require-hashes fails a lock that has lost them
             # instead of installing unchecked; --only-binary because pip does not hash-check the build tools of
-            # a package built from source. Either failure stops here, before the restart.
-            "${{ secrets.DEPLOY_PATH }}/.venv/bin/python3" -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+            # a package built from source. Either failure stops here, before the restart, and puts the checkout
+            # back: otherwise an unplanned restart (the server's automatic updates) would start this commit's code
+            # on the packages of the one before (#102). .deployed-commit is left alone, so the next deploy still
+            # restarts.
+            if ! "${{ secrets.DEPLOY_PATH }}/.venv/bin/python3" -m pip install --require-hashes --only-binary=:all: -r requirements.txt; then
+              echo "install failed: the checkout goes back to $previous"
+              git reset --hard "$previous"
+              exit 1
+            fi
             sudo -n systemctl restart "${{ secrets.DEPLOY_SERVICE_NAME }}"
             sleep 2
             sudo -n systemctl is-active "${{ secrets.DEPLOY_SERVICE_NAME }}"

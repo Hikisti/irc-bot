@@ -1,0 +1,4 @@
+# pip-tools, which writes the other two locks and checks them in CI (tools/lock_check.py). Kept out of both:
+# the bot never runs it and the tests never import it. Compile this one with --allow-unsafe, so pip and
+# setuptools are hashed too and the lock installs with --require-hashes.
+pip-tools==7.7.0

@@ -15,10 +15,10 @@ TOOLS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
-from lock_check import read_lock  # noqa: E402
+from lock_check import compile_differences, read_lock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-LOCKS = ("requirements.txt", "requirements-dev.txt")
+LOCKS = ("requirements.txt", "requirements-dev.txt", "requirements-tools.txt")
 
 
 def lock_differences(runtime: dict, dev: dict) -> list:
@@ -77,3 +77,58 @@ def test_a_pin_behind_a_line_separator_pip_honours_is_not_folded_into_the_previo
     text = f"requests==2.34.2 --hash=sha256:{'d' * 64}\x0bfoo==1.0 --hash=sha256:{'e' * 64}\n"
     packages, other = read_lock(text)
     assert set(packages) == {"requests", "foo"} and other == []
+
+
+# -- tools/lock_check.py: a lock against pip-compile's output -------------------------------------------------
+
+def _lock(*pins):
+    return "".join(f"{pin} \\\n" + " \\\n".join(f"    --hash=sha256:{h * 64}" for h in hashes) + "\n"
+                   for pin, hashes in pins)
+
+
+def test_a_lock_as_pip_compile_writes_it_has_no_difference():
+    assert compile_differences(_lock(("foo==1.0", "ab")), _lock(("foo==1.0", "ab"))) == []
+
+
+def test_a_hash_pypi_added_since_is_not_a_difference():
+    # maintainers upload wheels for a release after it is out (2026-11-30: an lxml wheel)
+    assert compile_differences(_lock(("foo==1.0", "a")), _lock(("foo==1.0", "ab"))) == []
+
+
+def test_a_hash_pypi_does_not_list_is_reported():
+    assert compile_differences(_lock(("foo==1.0", "ac")), _lock(("foo==1.0", "ab"))) == [
+        f"foo==1.0: 1 hash(es) PyPI does not list: sha256:{'c' * 64}"]
+
+
+def test_an_added_missing_or_repinned_package_is_reported():
+    committed = _lock(("bar==2.0", "a"), ("extra==1.0", "a"), ("foo==1.1", "a"))
+    compiled = _lock(("bar==2.0", "a"), ("foo==1.0", "a"), ("gone==3.0", "a"))
+    assert compile_differences(committed, compiled) == [
+        "extra: in the lock, but pip-compile does not write it", "foo: 1.1 in the lock, 1.0 from pip-compile",
+        "gone: missing from the lock"]
+
+
+def test_a_line_other_than_a_hashed_pin_is_reported():
+    assert compile_differences(_lock(("foo==1.0", "a")) + "--index-url https://example.invalid/simple\n",
+                               _lock(("foo==1.0", "a"))) == [
+        "not a hashed pin: --index-url https://example.invalid/simple"]
+
+
+def test_every_lock_the_check_compiles_is_one_the_tests_read():
+    import lock_check
+    assert tuple(lock for lock, _, _ in lock_check.LOCKS) == LOCKS
+
+
+def test_the_exit_status_says_match_difference_or_failure(monkeypatch, capsys):
+    import subprocess
+
+    import lock_check
+    monkeypatch.setattr(lock_check, "compile_lock", lambda lock, *_: (ROOT / lock).read_text())
+    assert lock_check.main() == 0
+    monkeypatch.setattr(lock_check, "compile_lock", lambda *_: _lock(("foo==1.0", "a")))
+    assert lock_check.main() == 1 and "foo: missing from the lock" in capsys.readouterr().out
+
+    def unreachable(*_):
+        raise subprocess.CalledProcessError(1, "pip-compile", stderr="no route to PyPI")
+    monkeypatch.setattr(lock_check, "compile_lock", unreachable)
+    assert lock_check.main() == 2 and "no route to PyPI" in capsys.readouterr().out

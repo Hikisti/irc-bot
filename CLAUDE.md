@@ -20,8 +20,9 @@ Heikki for it) holds the server access details and runbook.
   the venv is rebuilt (`DEPLOY.md`, "rebuilding the venv", has the incident).
 - `requirements.txt` and `requirements-dev.txt` are pip-compile locks; to
   change a dependency, edit the `.in` file and run the `pip-compile` command
-  in the lock's header, `requirements.txt` first. pip-tools is not in either
-  lock.
+  in the lock's header, `requirements.txt` first. pip-tools is pinned in its
+  own lock, `requirements-tools.txt`, installed into a separate venv
+  (`.venv-tools`); CI's lock check (`tools/lock_check.py`) uses it.
 - `ruff.toml` checks for real mistakes (unused or undefined names, bugbear),
   not formatting. There is no auto-formatter on purpose, to keep `git blame`
   meaningful.
