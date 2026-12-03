@@ -71,6 +71,9 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
                                  r"(?P<n>\d+) poll\(s\), never announced$")),
     ("inserted_announced", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) is still "
                                       r"listed after (?P<n>\d+) poll\(s\) on hold, announcing it$")),
+    ("replaced_after_move", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) replaces "
+                                       r"goal (?P<label>.+?) by (?P<name>.+?), which moved to \((?P<moved>.*?)\) and left "
+                                       r"the feed, not retracting it$")),
     ("guard", re.compile(r"^NHL: game (?P<gid>\d+): the feed shows no goal for (?P<n>\d+) announced one\(s\), "
                          r"not counting this poll as a miss$")),
     ("found", re.compile(r"^NHL: game (?P<gid>\d+): attendance (?P<att>\d+) found (?P<s>\d+) s after the FINAL line$")),
@@ -416,6 +419,11 @@ def render(report):
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: event {e['event']} left after {e['n']} poll(s)")
         for e in ev["inserted_announced"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) announced after the hold")
+    if ev["replaced_after_move"]:
+        out.append(f"  a goal renumbered away and then replaced by a new scorer at its old score, not retracted (#112): "
+                   f"{len(ev['replaced_after_move'])} time(s)")
+        for e in ev["replaced_after_move"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) replaces {e['label']} by {e['name']}")
     if ev["mark_from_plays"]:
         out.append(f"  FINAL given its overtime mark from the plays (header and endpoint had none): "
                    f"{len(ev['mark_from_plays'])}")

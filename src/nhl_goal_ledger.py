@@ -122,7 +122,10 @@ class NHLGoalLedgerMixin:
           - a new goal whose period and clock come before a goal already
             known and still listed: held for INSERTED_GOAL_HOLD_POLLS polls
             under a ("held", event id) key that holds no ids, then announced
-            if still listed; one that leaves while held is never announced.
+            if still listed; one that leaves while held is never announced;
+          - a new goal at the score an announced goal was renumbered away
+            from, after the announced one left the feed: the same correction
+            as a new scorer at an unchanged score, so nothing is retracted.
         New goals come back in play order across both teams."""
         record = {key: dict(rec, ids=list(rec["ids"])) for key, rec in announced.items()}
         by_key = {}
@@ -157,6 +160,7 @@ class NHLGoalLedgerMixin:
                 record[key] = record.pop(moved)  # renumbered: same goal under a new key
                 record[key]["ids"] += [i for i in ids if i not in record[key]["ids"]]
                 record[key]["missing"] = 0
+                record[key]["moved_from"] = moved
                 if displaced is not None and not displaced["retracted"]:
                     # The goal that used to have this score is the one that is gone (a
                     # disallowed goal renumbers the team's later goals into its place):
@@ -209,6 +213,12 @@ class NHLGoalLedgerMixin:
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} is still listed after "
                       f"{self.INSERTED_GOAL_HOLD_POLLS} poll(s) on hold, announcing it")
                 record.pop(held_key, None)
+            replaced = None if seed else self._replaced_after_move(pbp, record, key, listed_ids)
+            if replaced is not None:
+                posted = record.pop(replaced)["posted"]
+                print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} replaces goal "
+                      f"{posted['label']} by {posted['scorer_name']}, which moved to {self._key_text(replaced)} "
+                      f"and left the feed, not retracting it")
             entry = self._entry_to_announce(plays)
             new.append(entry)
             record[key] = self._new_record(ids, None if seed else self._posted_info(pbp, entry))
@@ -262,6 +272,18 @@ class NHLGoalLedgerMixin:
         had announced it, naming a scorer the goal never had (#95, #99)."""
         timed = [play for play in plays if self._goal_moment(play) is not None]
         return max(timed, key=self._goal_moment) if timed else plays[0]
+
+    def _replaced_after_move(self, pbp, record, key, listed_ids):
+        """The key of a posted goal that a new goal at `key` replaces, or None: one renumbered away from `key` that
+        has since left the feed, not yet retracted, with no challenge near it. That is the feed correcting the
+        scorer with a new entry, shown for a poll before it had a scorer (2026-12-02: the new entry pushed the
+        announced goal to the next score, then the announced entry left, #112), not a disallowed goal."""
+        for other, rec in record.items():
+            if (rec.get("moved_from") == key and rec["posted"] is not None and not rec["retracted"]
+                    and not any(i in listed_ids for i in rec["ids"])
+                    and self._retraction_reason(pbp, rec["posted"]) is None):
+                return other
+        return None
 
     def _listed_before_known(self, announced, goal, by_key) -> bool:
         """Whether this goal's period and clock come before those of a goal known when the poll began (announced

@@ -908,3 +908,94 @@ class TestEntryToAnnounce:
     def test_with_no_clock_at_all_the_first_listed(self, nhl_command):
         a, b = goal_play(event_id=1, time_in_period=None), goal_play(event_id=2, time_in_period="")
         assert nhl_command._entry_to_announce([a, b]) is a
+
+
+class TestScorerChangedAfterARenumber:
+    """Issue #112 (2026-12-02, Pittsburgh at St. Louis): a power-play goal went out as Broberg at 2-2, 04:47. One
+    poll later the feed listed a new St. Louis entry before it, not yet a goal the bot counts (no scorer), and
+    moved Broberg's entry to 3-2; the poll after, the new entry was Neighbours at 2-2 (Broberg assisting) and
+    Broberg's entry was gone. The channel got GOAL Broberg, GOAL Neighbours, then NO GOAL Broberg "disallowed",
+    though the goal stood with its scorer changed. No probe ran that night: the scorer-less entry is inferred
+    from the journal (a renumber with no `also listed` line)."""
+
+    HOME, AWAY = TestRetraction.HOME, TestRetraction.AWAY
+    _pbp, _goal, _run = TestRetraction._pbp, TestRetraction._goal, TestRetraction._run
+    _retractions, _goals = TestRetraction._retractions, TestRetraction._goals
+    POLLS_UNTIL_RETRACTED = TestRetraction.NO_REASON_MISSES + 1
+
+    def _entries(self):
+        earlier = [self._goal(101, team=self.HOME, home=1, away=0, scorer=1, period_number=1, time_in_period="13:36"),
+                   self._goal(102, team=self.AWAY, home=1, away=1, scorer=2, period_number=1, time_in_period="18:20"),
+                   self._goal(103, team=self.AWAY, home=1, away=2, scorer=3, period_number=2, time_in_period="01:22")]
+        broberg = lambda home: self._goal(530, team=self.HOME, home=home, away=2, scorer=4,  # noqa: E731
+                                          period_number=2, time_in_period="04:47")
+        new_entry = lambda scorer, clock: self._goal(535, team=self.HOME, home=2, away=2, scorer=scorer,  # noqa: E731
+                                                     assist1=4 if scorer else None, period_number=2,
+                                                     time_in_period=clock)
+        return earlier, broberg, new_entry
+
+    def _night(self):
+        """The feeds at the bot's polls: Broberg alone; the scorer-less entry listed before him and his entry at
+        3-2; then Neighbours alone at 2-2, first at 04:38 and later at the official 04:47."""
+        earlier, broberg, new_entry = self._entries()
+        return ([self._pbp(*earlier), self._pbp(*earlier, broberg(2)),
+                 self._pbp(*earlier, new_entry(None, "04:38"), broberg(3))]
+                + [self._pbp(*earlier, new_entry(5, "04:38"))] * 3
+                + [self._pbp(*earlier, new_entry(5, "04:47"))] * self.POLLS_UNTIL_RETRACTED)
+
+    def test_the_night_as_it_happened_retracts_nothing(self, nhl_command):
+        lines = self._run(nhl_command, self._night())
+        goals = self._goals(lines)
+        assert self._retractions(lines) == []
+        assert len(goals) == 5 and "P5 X" in goals[-1] and "2-2" in goals[-1]
+
+    def test_with_neighbours_already_scored_in_the_middle_poll_nothing_is_retracted(self, nhl_command):
+        # the other alignment: the new entry already had its scorer when Broberg's entry sat at 3-2
+        earlier, broberg, new_entry = self._entries()
+        feeds = ([self._pbp(*earlier, broberg(2)), self._pbp(*earlier, new_entry(5, "04:38"), broberg(3))]
+                 + [self._pbp(*earlier, new_entry(5, "04:38"))] * self.POLLS_UNTIL_RETRACTED)
+        lines = self._run(nhl_command, feeds)
+        assert self._retractions(lines) == [] and "P5 X" in self._goals(lines)[-1]
+
+    def test_a_goal_that_moves_up_and_is_then_disallowed_is_still_retracted(self, nhl_command):
+        # the renumber alone proves nothing: with no new goal at the score it left, it is a disallowed goal
+        earlier, broberg, new_entry = self._entries()
+        feeds = ([self._pbp(*earlier, broberg(2)), self._pbp(*earlier, new_entry(None, "04:38"), broberg(3))]
+                 + [self._pbp(*earlier)] * self.POLLS_UNTIL_RETRACTED)
+        assert len(self._retractions(self._run(nhl_command, feeds))) == 1
+
+    def test_a_challenge_near_the_goal_that_left_still_retracts_it(self, nhl_command):
+        # a goal taken off by a challenge is disallowed even when a new goal reaches the score it left
+        earlier, broberg, new_entry = self._entries()
+        challenge = stoppage_play("chlg-vis-goal-interference", "04:50", 2)
+        feeds = ([self._pbp(*earlier, broberg(2)), self._pbp(*earlier, new_entry(None, "04:38"), broberg(3))]
+                 + [self._pbp(*earlier, new_entry(5, "04:38"), challenge)] * self.POLLS_UNTIL_RETRACTED)
+        assert len(self._retractions(self._run(nhl_command, feeds))) == 1
+
+    def test_the_replacement_is_journaled(self, nhl_command, capsys):
+        self._run(nhl_command, self._night())
+        assert ("NHL: game 1: goal (team 10, 2-2) as event [535] replaces goal 04:47 2nd by P4 X, which moved to "
+                "(team 10, 3-2) and left the feed, not retracting it") in capsys.readouterr().out
+
+    # -- the rule on its own ------------------------------------------------
+
+    def _moved_record(self, nhl_command):
+        earlier, broberg, new_entry = self._entries()
+        record = nhl_command._resolve_goals(self._pbp(*earlier, broberg(2)), {})[2]
+        return nhl_command._resolve_goals(self._pbp(*earlier, new_entry(None, "04:38"), broberg(3)), record)[2]
+
+    def test_a_goal_moved_away_and_gone_is_replaced(self, nhl_command):
+        record = self._moved_record(nhl_command)
+        pbp = self._pbp(*self._entries()[0])
+        assert nhl_command._replaced_after_move(pbp, record, ("score", self.HOME, 2, 2), {101, 102, 103}) == \
+            ("score", self.HOME, 3, 2)
+
+    def test_a_goal_moved_away_and_still_listed_is_not_replaced(self, nhl_command):
+        record = self._moved_record(nhl_command)
+        pbp = self._pbp(*self._entries()[0])
+        assert nhl_command._replaced_after_move(pbp, record, ("score", self.HOME, 2, 2), {101, 102, 103, 530}) is None
+
+    def test_a_new_goal_at_another_score_replaces_nothing(self, nhl_command):
+        record = self._moved_record(nhl_command)
+        pbp = self._pbp(*self._entries()[0])
+        assert nhl_command._replaced_after_move(pbp, record, ("score", self.HOME, 4, 2), {101, 102, 103}) is None

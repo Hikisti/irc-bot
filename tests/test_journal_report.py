@@ -554,6 +554,31 @@ class TestLevelFinal:
                 "announced after the hold 1") in text
         assert "game 7: event 101 left after 1 poll(s)" in text
 
+    def test_the_bots_own_112_line_round_trips_and_is_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play, make_pbp, roster_spot
+        nhl = NHLCommand()
+        first = goal_play(event_id=530, scoring_player_id=4, home_score=2, away_score=2, time_in_period="04:47",
+                          period_number=2)
+        pending = goal_play(event_id=535, scoring_player_id=None, home_score=2, away_score=2, time_in_period="04:38",
+                            period_number=2)
+        moved = goal_play(event_id=530, scoring_player_id=4, home_score=3, away_score=2, time_in_period="04:47",
+                          period_number=2)
+        new = goal_play(event_id=535, scoring_player_id=5, home_score=2, away_score=2, time_in_period="04:38",
+                        period_number=2)
+        roster = [roster_spot(4, "Philip", "Broberg"), roster_spot(5, "Jake", "Neighbours")]
+        record = {}
+        for plays in ([first], [pending, moved], [new]):
+            _, _, record = nhl._resolve_goals(make_pbp(game_id=7, plays=plays, roster=roster), record)
+        lines = [line("02:12:07", text) for text in capsys.readouterr().out.splitlines()]
+        events = [e for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        assert [e["kind"] for e in events] == ["renumbered", "replaced_after_move"]
+        assert (events[1]["key"], events[1]["label"], events[1]["name"], events[1]["moved"]) == \
+            ("team 10, 2-2", "04:47 2nd", "Philip Broberg", "team 10, 3-2")
+        text = jr.render(report(*lines))
+        assert "replaced by a new scorer at its old score, not retracted (#112): 1 time(s)" in text
+        assert "game 7: goal (team 10, 2-2) replaces 04:47 2nd by Philip Broberg" in text
+
     def test_the_overtime_mark_line_is_parsed_counted_and_listed(self):
         e = jr.parse_line(line("02:48:34", "NHL: game 2026020161: FINAL without an overtime mark, the plays say 3-2 OT; using the plays' mark"), YEAR)
         assert (e["kind"], e["gid"], e["plays"]) == ("mark_from_plays", "2026020161", "3-2 OT")
