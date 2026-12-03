@@ -29,7 +29,7 @@ from joulukalenteri import (
     topic_needs_video,
     video_message,
 )
-from joulukalenteri_video import FEED_URL, parse_videos
+from joulukalenteri_video import CHANNEL_ID, FEED_URL, feed_params, parse_videos
 
 LINK = "https://gleam.io/71RKr/io-techin-tekniikkajoulukalenteri-2026-luukku-1"
 
@@ -662,6 +662,16 @@ class TestCommandVideo:
         assert feed_call.kwargs["timeout"] == JoulukalenteriCommand.FEED_TIMEOUT_SECONDS < \
             JoulukalenteriCommand.REQUEST_TIMEOUT_SECONDS
 
+    def test_each_read_of_the_feed_asks_past_the_cache(self):
+        # the plain URL is served from caches up to 15 min old (#103)
+        reads = []
+        for hour in (12, 13):
+            command = fetching(JoulukalenteriCommand(clock=lambda hour=hour: helsinki(1, hour)), feed=DOOR_1_FEED)
+            command.execute("")
+            reads += [c.kwargs["params"] for c in command.site.get.call_args_list if c.args[0] == FEED_URL]
+        assert [params["channel_id"] for params in reads] == [CHANNEL_ID, CHANNEL_ID]
+        assert reads[0]["_"] != reads[1]["_"]
+
     def test_before_the_opening_yesterdays_door_with_its_video(self):
         command = fetching(JoulukalenteriCommand(clock=lambda: helsinki(2, 9)), feed=DOOR_1_FEED)
         assert command.execute("") == (
@@ -1179,3 +1189,14 @@ class TestRestart:
             clock.now = helsinki(1, 10, minute)
             poster.tick()
         assert bot.sent == []
+
+
+class TestFeedParams:
+    def test_the_channel_and_a_value_that_changes_from_read_to_read(self):
+        first, later = feed_params(helsinki(3, 10, 0, 0)), feed_params(helsinki(3, 10, 1, 0))
+        assert first["channel_id"] == later["channel_id"] == CHANNEL_ID
+        assert first["_"] != later["_"]
+
+    def test_the_value_is_the_same_in_any_time_zone(self):
+        moment = helsinki(3, 10)
+        assert feed_params(moment) == feed_params(moment.astimezone(datetime.timezone.utc))

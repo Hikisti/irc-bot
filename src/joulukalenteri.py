@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 
 from base_command import BaseCommand
 from http_session import DEFAULT_TIMEOUT_SECONDS, make_session
-from joulukalenteri_video import FEED_PARAMS, FEED_URL, parse_videos
+from joulukalenteri_video import FEED_URL, feed_params, parse_videos
 from request_errors import format_request_error
 
 PAGE_URL = "https://www.io-tech.fi/joulukalenteri/"
@@ -288,7 +288,7 @@ class JoulukalenteriCommand(BaseCommand):
 
     def fetch_videos(self, now):
         """{door number: video link} from the YouTube feed; raises when it cannot be read."""
-        response = self.session.get(FEED_URL, params=FEED_PARAMS, timeout=self.FEED_TIMEOUT_SECONDS)
+        response = self.session.get(FEED_URL, params=feed_params(now), timeout=self.FEED_TIMEOUT_SECONDS)
         response.raise_for_status()
         return parse_videos(response.text, now.astimezone(HELSINKI_TZ).year, HELSINKI_TZ)
 

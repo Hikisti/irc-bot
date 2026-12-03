@@ -14,6 +14,13 @@ TITLE_RE = re.compile(r"joulukalenteri\b.*?\bluukku\s+(\d+)\b", re.I | re.S)
 VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
+def feed_params(now):
+    """The feed's query for a read at `now`: the channel, and a parameter that changes from read to read. The plain
+    URL is answered from caches up to 15 min old (`max-age=900`): door 2's video showed 15 min after publishing.
+    Measured on door 3, a fresh read would have posted it 2.7-4.0 min after publishing, against 4.7-6.0 (#103)."""
+    return dict(FEED_PARAMS, _=str(int(now.timestamp())))
+
+
 def video_link(video_id):
     return f"https://youtu.be/{video_id}"
 
