@@ -67,6 +67,18 @@ A few lines, then wait:
     Server details: none. Lint and 1803 tests: pass.
     -> No-go now. Push after 07:00 UTC?
 
+## 4. The go
+
+A hook (`.claude/hooks/git_guard.py`) refuses `git push` and `gh pr merge` until this skill has given
+its go, and then still asks in Claude Code's permission dialog. Only after Heikki confirms the
+verdict, write the go for exactly what was checked, then push or merge:
+
+    git rev-parse HEAD > .git/claude-pre-push-go     # a push
+    echo "pr 98" > .git/claude-pre-push-go           # merging pull request #98
+
+The hook compares it with HEAD (or the pull request's number), so a commit made after the check
+needs this skill again. Never write the go without Heikki's confirmation of this verdict.
+
 After a confirmed push, follow the deploy (`gh run watch` on the CI/CD run) and report the restart
 line from its log (`restart: ...` or `no restart needed: ...`). A push that changed a live tracker
 still needs its first real game checked; say which.
