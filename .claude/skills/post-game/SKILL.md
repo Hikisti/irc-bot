@@ -84,8 +84,9 @@ Then check each night in turn.
 - Anomalies, each with a short UTC timeline (no nicks, hosts or addresses).
 - Per waiting issue: seen / not seen tonight, with the evidence line(s).
 - Then the drafted GitHub changes: evidence comments, rewritten `## Status` sections, closings, and
-  the #21 tracking-issue lines. **Post nothing until Heikki says yes** (creating, editing or closing
-  issues is outward-facing). New problems get an issue with one `priority:` and one area label.
+  the tracking-issue lines, drafted, scanned and posted as `/issue-update` describes. **Post nothing
+  until Heikki says yes** (creating, editing or closing issues is outward-facing). New problems get
+  an issue with one `priority:` and one area label.
 - Once a night's report has been given, append `NAME checked <UTC date>` to
   `tools/logs/post_game_checked.log`, whether or not the drafted GitHub changes have been posted yet.
   The drafts stay in the chat until Heikki answers. With several nights, give each report and record

@@ -186,6 +186,26 @@ means something to look at.
 
     .venv/bin/python tools/pre_push.py
 
+### `issue_check.py` - the GitHub issue rules, checked
+
+Run on the Mac by the `/issue-update` skill (`.claude/skills/issue-update/`). It reads GitHub with
+`gh` and prints; it never edits an issue, so what it prints is read before `gh issue edit` posts it.
+The tracking issue is the repository's pinned issue.
+
+- `check [N ...]`: open issues with other than one `priority:` label or with more than one area
+  label, open issues without a `## Status` section, and issues missing from the tracking list or
+  ticked the wrong way there.
+- `scan FILE ...`: a draft's lines that carry a server detail (an IP address, a value from
+  `fetch_night.conf`, the same check as `pre_push.py`) or chat (a journal host prefix, an IRC
+  `nick!user@host`, a home directory path), named, never printed.
+- `status N FILE`: issue N's body with its `## Status` section replaced by the file.
+- `track N FILE [--section Low]`: the tracking issue's body with issue N's checklist line replaced
+  by the file's line, or added at the end of that section's list.
+
+Exit 1 means something to look at (`check`, `scan`) or a change that could not be made.
+
+    .venv/bin/python tools/issue_check.py check
+
 ### `bot_watch.py` - is the bot on IRC?
 
 Run every 30 minutes on GitHub by the Bot watch workflow (`.github/workflows/bot-watch.yml`), not on
