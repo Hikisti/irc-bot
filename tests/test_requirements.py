@@ -5,45 +5,20 @@ in both. Dependabot regenerates each lock on its own, so a drift would otherwise
 The locks are read the way pip reads a requirements file (str.splitlines, backslash continuations joined,
 comments dropped), and every logical line must be one pin with its hashes. Anything else, an option line
 included, is something pip would act on that these checks could not see. pip-compile writes nothing else."""
-import re
+import os
+import sys
 from pathlib import Path
 
 import pytest
 
+TOOLS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+
+from lock_check import read_lock  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 LOCKS = ("requirements.txt", "requirements-dev.txt")
-COMMENT = re.compile(r"(^|\s+)#.*$")
-HASHED_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)((?:\s+--hash=sha256:[0-9a-f]{64})+)")
-HASH = re.compile(r"--hash=(sha256:[0-9a-f]{64})")
-
-
-def logical_lines(text: str) -> list:
-    """pip's preprocessing: a line ending in a backslash continues on the next one (a comment line does
-    not), comments are dropped, blank lines skipped."""
-    joined, pending = [], ""
-    for line in text.splitlines():
-        if line.endswith("\\") and not COMMENT.match(line):
-            pending += line[:-1] + " "
-            continue
-        joined.append(pending + line)
-        pending = ""
-    if pending:
-        joined.append(pending)
-    stripped = (COMMENT.sub("", line).strip() for line in joined)
-    return [line for line in stripped if line]
-
-
-def read_lock(text: str) -> tuple:
-    """({normalised name: (version, frozenset of hashes)}, [logical lines that are not a hashed pin])."""
-    packages, other = {}, []
-    for line in logical_lines(text):
-        match = HASHED_PIN.fullmatch(line)
-        if match:
-            name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
-            packages[name] = (match.group(2), frozenset(HASH.findall(match.group(3))))
-        else:
-            other.append(line)
-    return packages, other
 
 
 def lock_differences(runtime: dict, dev: dict) -> list:
