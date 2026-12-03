@@ -110,19 +110,9 @@ gets each future's result or exception separately.
 
 ## Adding a command
 
-1. Subclass `BaseCommand` (or `LiveTrackerCommand`) and add it to
-   `COMMAND_CLASSES` in `src/command_handler.py`. That is the only
-   registration step. The exception is `HelpCommand`, which needs the finished
-   handler and is registered in `CommandHandler.__init__`.
-2. Set `HELP`, the usage string `!help` lists (e.g. `"!stock <ticker>"`). A
-   test fails if it is missing.
-3. If the command takes arguments, calling it bare must reply `Usage: ...
-   (e.g., ...)`. A test enforces this.
-4. Add tests, plus a row in the README commands table (and a paragraph if the
-   behaviour isn't obvious). `tests/test_readme.py` checks that table and the
-   README's Channels section against the code and `channels.toml`. A new
-   channel goes in `channels.toml` and that table, and channel names appear
-   nowhere else in the README.
+`/add-command` has the steps: the only registration point, `HELP`, the bare
+`Usage:` reply, and the README table that a test checks against the code and
+`channels.toml`.
 
 ## How new code should look here
 
@@ -145,10 +135,10 @@ gets each future's result or exception separately.
 
 - After editing a file, run *that file's* tests right away, not only at the end.
 - After a mutation check (break the code, run the tests, restore), clear the
-  `__pycache__` folders. Python judges a compiled file current by source mtime
-  (to the second) and size. A same-second, same-length restore keeps the stale
-  copy, and a correct change then looks broken. This once hid a correct
-  `POLL_INTERVAL_SECONDS = 45`.
+  `__pycache__` folders. A same-second, same-length restore can keep a stale
+  compiled copy, and a correct change then looks broken (it once hid a correct
+  `POLL_INTERVAL_SECONDS = 45`). Claude Code's own runs write no bytecode
+  (`.claude/settings.json`), but the editor and other runs still do.
 - A test that loops on a fake clock or socket needs a call limit or a
   deadline, so a regression fails instead of hanging the suite.
 - Tests must not depend on `.env` (CI has none). `tests/conftest.py` sets
@@ -187,21 +177,12 @@ chat.
 - Anything not being fixed now (a quirk, a deferred option, a parked
   decision) goes in an issue, not in code comments, memory or a TODO file.
   Creating or closing an issue is outward-facing: confirm first.
-- Each new issue gets one `priority: high|medium|low` label (high = a visible
-  error that has already happened in a channel) and one area label (`nhl`,
-  `liiga`, `pesis`, `imdb`; none if nothing fits). The pinned tracking issue
-  holds the order of work; update its checklist when a priority changes.
-- A description says where the issue stands *now*. When its state changes
-  (fixed, deployed, seen live, parked, decided), rewrite its `## Status`
-  section in the same session. A comment is not enough. Also update its line
-  in the tracking issue: tick it on close and drop it from any waiting list.
-- Before starting on issue N, run `git log --grep="#N"`. A stale description
-  once made finished work look undone.
-- Notes worked out in a session about an issue (an analysis, research, a
-  plan, measured data, a decision's reasons) go into that issue in the same
-  session, as a comment or in its description, without waiting to be asked.
-  Say in the reply what was posted. Notes left only in the chat are lost when
-  the session ends.
+- When an issue's state changes, or a session works something out about it
+  (an analysis, a plan, measured data, a decision's reasons), update the
+  issue in the same session without waiting to be asked, and say in the reply
+  what was posted. Notes left only in the chat are lost. `/issue-update` has
+  the how: the `## Status` rewrite, the pinned tracking issue's line, labels,
+  the scan for server details.
 - At the start of a session, and before any push, run `gh pr list` and
   mention every open pull request (most are Dependabot bumps). Merging one is
   a push: it deploys and can restart the bot.
@@ -219,7 +200,9 @@ restart.
 Only add a path to its safe list if the bot never reads it.
 
 - Before any push, run `/pre-push`; its verdict is what Heikki confirms.
-  "Implement this" is not "push this."
+  "Implement this" is not "push this." A hook
+  (`.claude/hooks/git_guard.py`) refuses a push or merge until `/pre-push`
+  has written its go, then still asks in the permission dialog.
 - Don't push a live-tracker change (`!liiga`/`!nhl`/`!superpesis`/
   `!ykkospesis`) while a game is being tracked. Ask, or wait until the day's
   games are over.
