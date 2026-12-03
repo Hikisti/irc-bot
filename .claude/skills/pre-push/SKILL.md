@@ -1,6 +1,6 @@
 ---
 name: pre-push
-description: The checks before a git push to main, which deploys to production and may restart the live bot - what goes out, whether the deploy restarts the bot, which games are on or about to start, whether a move-only commit really only moved lines, server details or issue numbers in the outgoing diff, lint and the full suite - ending in a go / no-go for Heikki to confirm. Use whenever a push (or merging a PR to main) is about to happen, when Heikki types /pre-push, or asks whether it is safe to push now.
+description: The checks before a git push to main (or merging a pull request, a Dependabot bump included), which deploys to production and may restart the live bot - what goes out, whether the deploy restarts the bot, which games are on or about to start, whether a move-only commit really only moved lines, server details or issue numbers in the outgoing diff, lint and the full suite - ending in a go / no-go for Heikki to confirm. Use whenever a push (or merging a PR to main) is about to happen, when Heikki types /pre-push, or asks whether it is safe to push now.
 ---
 
 # Pre-push check
@@ -82,3 +82,46 @@ needs this skill again. Never write the go without Heikki's confirmation of this
 After a confirmed push, follow the deploy (`gh run watch` on the CI/CD run) and report the restart
 line from its log (`restart: ...` or `no restart needed: ...`). A push that changed a live tracker
 still needs its first real game checked; say which.
+
+## 5. Merging a Dependabot pull request
+
+Merging is a push to `main`, so steps 1-4 apply. Step 1's script checks the local commits, not the
+pull request, so answer these from the pull request itself:
+
+    gh pr view N --json title,body,files,headRefName
+    gh pr diff N
+    gh pr checks N
+
+- **What it bumps.** The pip group can bump several packages in one pull request: go through each.
+  The Actions group changes `.github/workflows/`, which is the deploy pipeline.
+- **Restart.** Read it from the files: a merge that touches `requirements.txt` restarts the bot. One
+  that touches only `requirements-dev.txt` / `requirements-dev.in` (ruff, pytest) or `.github/`
+  does not (`.github/needs-restart.sh`, the same safe list). Then apply step 2's games rules.
+- **The changelog.** Dependabot puts the release notes in the body. For each runtime package, look
+  for a breaking change, a dropped Python version, or a change in what the bot uses: `yfinance` is
+  `!stock`, `pycoingecko` is `!crypto`, `requests` and `beautifulsoup4` are every fetch and the
+  link titles. A major version bump of `requests` (or of what it pulls in for HTTP, such as
+  `urllib3`) is a scoped security audit first (CLAUDE.md, "Methodology on every change").
+- **The locks.** Both locks are hashed pip-compile output. In the diff, check:
+  - every pin keeps its `--hash` lines;
+  - the header's command is unchanged;
+  - a directly imported package is bumped in its `.in` file too (`requirements.in` or
+    `requirements-dev.in` pins it), or the next pip-compile would undo the bump;
+  - a runtime package moves to the same version and hashes in both locks
+    (`tests/test_requirements.py` checks this).
+
+  CI on the pull request installs each lock with `--require-hashes --only-binary=:all:`, the way
+  the server does, and runs the tests. Merge only after `gh pr checks N` is green.
+
+  The bumps before the hashed locks touched one lock file each, so the first bump since then
+  shows how Dependabot handles the `.in` files and the hashes. If it leaves an `.in` file or the
+  dev lock behind, don't merge it. Close it, then make the same bump by hand: edit the `.in` file
+  and run each lock's header command, `requirements.txt` first (CLAUDE.md, "Commands"). That
+  becomes an ordinary commit and push.
+- **The report** adds a line per pull request, e.g.
+  `PR #98 Bump ruff 0.17.5 -> 0.17.6: dev only, no restart; changelog: lint fixes only; checks green.`
+- **The go** is `pr N` (step 4), then `gh pr merge N --merge`, the merge-commit style of the earlier
+  bumps.
+- **After the merge,** `origin/main` has moved. Before pushing local commits, run
+  `git pull --rebase` and run this skill again for what is left to push. Follow the deploy as for a
+  push. After a runtime bump, try the affected command live (a real `!stock` after `yfinance`).
