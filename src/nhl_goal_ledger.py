@@ -30,6 +30,10 @@ class NHLGoalLedgerMixin:
     # 1900 goals, to 2026-11-25) every such goal with a scorer of its own was a phantom that left within 20-100 s;
     # none was a real goal entered late (2026-11-25: a third entry for one goal went out as GOAL and NO GOAL, #95).
     INSERTED_GOAL_HOLD_POLLS = 6
+    # While the listed goals' running scores go down somewhere in period and clock order, new goals are held this
+    # many polls (about 90 s). The feed has listed a goal that never existed next to a later goal whose score leaves
+    # it out, for 20-40 s (2026-10-13, 2026-12-03, #47); every contradiction the probes logged was gone within 40 s.
+    CONTRADICTION_HOLD_POLLS = 3
 
     # How far before/after a removed goal's clock a challenge stoppage may
     # sit and still be taken as its explanation (seen: from 31 s before the
@@ -125,13 +129,19 @@ class NHLGoalLedgerMixin:
             if still listed; one that leaves while held is never announced;
           - a new goal at the score an announced goal was renumbered away
             from, after the announced one left the feed: the same correction
-            as a new scorer at an unchanged score, so nothing is retracted.
+            as a new scorer at an unchanged score, so nothing is retracted;
+          - new goals while the listed running scores disagree: held for
+            CONTRADICTION_HOLD_POLLS polls under a ("disagree",) key that
+            holds no ids, then announced as usual; one that leaves while
+            held is never announced.
         New goals come back in play order across both teams."""
         record = {key: dict(rec, ids=list(rec["ids"])) for key, rec in announced.items()}
         by_key = {}
-        for goal in self._all_real_goals(pbp):
+        goals = self._all_real_goals(pbp)
+        for goal in goals:
             by_key.setdefault(self._goal_key(goal), []).append(goal)
 
+        disagree = self._disagreement(pbp, record, goals, seed)
         listed_ids = {play.get("eventId") for plays in by_key.values() for play in plays} - {None}
         new, gone = [], []
         for key, plays in by_key.items():
@@ -201,6 +211,15 @@ class NHLGoalLedgerMixin:
                 rec["ids"] += [i for i in ids if i not in rec["ids"]]
                 rec["missing"] = 0
                 continue
+            if disagree is not None and ids:
+                if disagree["polls"] <= self.CONTRADICTION_HOLD_POLLS:
+                    if not any(i in disagree["held"] for i in ids):
+                        print(f"NHL: game {pbp.get('id')}: the feed's running scores disagree, holding goal "
+                              f"{self._key_text(key)} as event {ids} up to {self.CONTRADICTION_HOLD_POLLS} poll(s)")
+                    disagree["held"] = (*disagree["held"], *(i for i in ids if i not in disagree["held"]))
+                    continue
+                print(f"NHL: game {pbp.get('id')}: the feed's running scores still disagree after "
+                      f"{self.CONTRADICTION_HOLD_POLLS} poll(s), announcing goal {self._key_text(key)} as event {ids}")
             if not seed and ids and self._listed_before_known(announced, plays[0], by_key):
                 held_key = next((k for k in record if k[0] == "held" and k[1] in ids), ("held", ids[0]))
                 polls = record.get(held_key, {}).get("polls", 0) + 1
@@ -256,6 +275,36 @@ class NHLGoalLedgerMixin:
 
         position = {id(play): index for index, play in enumerate(pbp.get("plays") or [])}
         return sorted(new, key=lambda goal: position[id(goal)]), gone, record
+
+    DISAGREE_KEY = ("disagree",)
+
+    def _disagreement(self, pbp, record, goals, seed):
+        """This poll's hold record (moved into `record` under DISAGREE_KEY, its poll count raised) while the feed's
+        running scores disagree, else None, with a journal line when a disagreement that held goals is over."""
+        previous = record.pop(self.DISAGREE_KEY, None)
+        if seed or self._running_scores_agree(goals):
+            if previous is not None and previous["held"]:
+                print(f"NHL: game {pbp.get('id')}: the feed's running scores agree again after "
+                      f"{previous['polls']} poll(s)")
+            return None
+        current = previous or dict(self._new_record([], None), polls=0, held=())
+        current["polls"] += 1
+        record[self.DISAGREE_KEY] = current
+        return current
+
+    def _running_scores_agree(self, goals) -> bool:
+        """Whether no listed goal's running score is lower, for either team, than that of a goal before it in period
+        and clock order. Scores only go up, so a goal the later goals' scores leave out is in doubt (#47). Goals with
+        no clock or no running score (shootout goals among them) are left out."""
+        timed = []
+        for goal in goals:
+            details = goal.get("details") or {}
+            home, away = details.get("homeScore"), details.get("awayScore")
+            moment = self._goal_moment(goal)
+            if moment is not None and isinstance(home, int) and isinstance(away, int):
+                timed.append((moment, home, away))
+        timed.sort(key=lambda entry: entry[0])
+        return all(b[1] >= a[1] and b[2] >= a[2] for a, b in zip(timed, timed[1:]))
 
     def _goal_moment(self, goal):
         """(period number, seconds into it) of a non-shootout goal, or None."""

@@ -554,6 +554,30 @@ class TestLevelFinal:
                 "announced after the hold 1") in text
         assert "game 7: event 101 left after 1 poll(s)" in text
 
+    def test_the_bots_own_47_lines_round_trip_and_are_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play, make_pbp
+        nhl = NHLCommand()
+        earlier = goal_play(event_id=351, home_score=1, away_score=1, time_in_period="17:17")
+        phantom = goal_play(event_id=653, home_score=2, away_score=1, time_in_period="11:58", period_number=2)
+        later = goal_play(event_id=657, event_owner_team_id=20, home_score=1, away_score=2, time_in_period="12:25",
+                          period_number=2)
+        record = {}
+        hold = nhl.CONTRADICTION_HOLD_POLLS
+        for plays in [[earlier], [earlier, phantom, later], [earlier, later], [earlier, later, phantom]] + \
+                [[earlier, later, phantom]] * hold:
+            _, _, record = nhl._resolve_goals(make_pbp(game_id=7, plays=plays), record)
+        lines = [line("01:27:40", text) for text in capsys.readouterr().out.splitlines()]
+        kinds = [e["kind"] for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        # past this hold the late entry is listed before an announced goal, so the #95 hold takes it over
+        assert kinds == ["scores_held", "scores_held", "scores_agree", "scores_held", "scores_announced", "inserted_held"]
+        text = jr.render(report(*lines))
+        assert ("new goals held while the feed's running scores disagreed (#47): 3 goal(s), scores agreed again "
+                "1 time(s), announced after the hold 1") in text
+        assert "game 7: goal (team 10, 2-1) as event [653] held" in text
+        assert "game 7: scores agreed again after 1 poll(s)" in text
+        assert "game 7: goal (team 10, 2-1) announced after the hold" in text
+
     def test_the_bots_own_112_line_round_trips_and_is_reported(self, capsys):
         from nhl_command import NHLCommand
         from tests.nhl_test_helpers import goal_play, make_pbp, roster_spot

@@ -74,6 +74,12 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
     ("replaced_after_move", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) replaces "
                                        r"goal (?P<label>.+?) by (?P<name>.+?), which moved to \((?P<moved>.*?)\) and left "
                                        r"the feed, not retracting it$")),
+    ("scores_held", re.compile(r"^NHL: game (?P<gid>\d+): the feed's running scores disagree, holding goal "
+                               r"\((?P<key>.*?)\) as event (?P<ids>\[.*?\]) up to (?P<n>\d+) poll\(s\)$")),
+    ("scores_agree", re.compile(r"^NHL: game (?P<gid>\d+): the feed's running scores agree again after "
+                                r"(?P<n>\d+) poll\(s\)$")),
+    ("scores_announced", re.compile(r"^NHL: game (?P<gid>\d+): the feed's running scores still disagree after "
+                                    r"(?P<n>\d+) poll\(s\), announcing goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\])$")),
     ("guard", re.compile(r"^NHL: game (?P<gid>\d+): the feed shows no goal for (?P<n>\d+) announced one\(s\), "
                          r"not counting this poll as a miss$")),
     ("found", re.compile(r"^NHL: game (?P<gid>\d+): attendance (?P<att>\d+) found (?P<s>\d+) s after the FINAL line$")),
@@ -424,6 +430,16 @@ def render(report):
                    f"{len(ev['replaced_after_move'])} time(s)")
         for e in ev["replaced_after_move"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) replaces {e['label']} by {e['name']}")
+    if ev["scores_held"]:
+        out.append(f"  new goals held while the feed's running scores disagreed (#47): {len(ev['scores_held'])} goal(s), "
+                   f"scores agreed again {len(ev['scores_agree'])} time(s), announced after the hold "
+                   f"{len(ev['scores_announced'])}")
+        for e in ev["scores_held"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) as event {e['ids']} held")
+        for e in ev["scores_agree"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: scores agreed again after {e['n']} poll(s)")
+        for e in ev["scores_announced"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) announced after the hold")
     if ev["mark_from_plays"]:
         out.append(f"  FINAL given its overtime mark from the plays (header and endpoint had none): "
                    f"{len(ev['mark_from_plays'])}")

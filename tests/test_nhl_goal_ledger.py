@@ -999,3 +999,115 @@ class TestScorerChangedAfterARenumber:
         record = self._moved_record(nhl_command)
         pbp = self._pbp(*self._entries()[0])
         assert nhl_command._replaced_after_move(pbp, record, ("score", self.HOME, 4, 2), {101, 102, 103}) is None
+
+
+class TestRunningScoresDisagree:
+    """Issue #47 (2026-12-03, Toronto - Florida): the feed listed a Toronto goal at 11:58 of the 2nd (2-1) next to
+    Florida's goal at 12:25 (1-2), whose running score leaves it out; the Toronto entry left 20-40 s later and the
+    official play-by-play never had it. The channel got GOAL 2-1 and GOAL 1-2 in the same second, then NO GOAL
+    "disallowed" 3.5 min later. Seen before on 2026-10-13, where the phantom appeared after the later goal had
+    been announced."""
+
+    HOME, AWAY = TestRetraction.HOME, TestRetraction.AWAY
+    _pbp, _goal, _run = TestRetraction._pbp, TestRetraction._goal, TestRetraction._run
+    _retractions, _goals = TestRetraction._retractions, TestRetraction._goals
+    HOLD = NHLGoalLedgerMixin.CONTRADICTION_HOLD_POLLS
+
+    def _entries(self):
+        g = lambda event_id, team, home, away, scorer, period, clock: self._goal(  # noqa: E731
+            event_id, team=team, home=home, away=away, scorer=scorer, period_number=period, time_in_period=clock)
+        earlier = [g(72, self.AWAY, 0, 1, 1, 1, "01:37"), g(351, self.HOME, 1, 1, 2, 1, "17:17")]
+        nylander = g(653, self.HOME, 2, 1, 3, 2, "11:58")
+        jones = g(657, self.AWAY, 1, 2, 4, 2, "12:25")
+        return earlier, nylander, jones
+
+    def _night(self):
+        """The feeds at the bot's polls: the first two goals; both new entries in one poll; Jones alone from the
+        next poll on, long enough for the retraction that went out."""
+        earlier, nylander, jones = self._entries()
+        return ([self._pbp(*earlier), self._pbp(*earlier, nylander, jones)]
+                + [self._pbp(*earlier, jones)] * (TestRetraction.NO_REASON_MISSES + 1))
+
+    def test_the_night_as_it_happened_announces_only_the_real_goal(self, nhl_command):
+        lines = self._run(nhl_command, self._night())
+        goals = self._goals(lines)
+        assert self._retractions(lines) == []
+        assert len(goals) == 3 and "12:25 2nd" in goals[-1] and "11:58" not in " ".join(lines)
+
+    def test_a_phantom_listed_for_two_polls_is_not_announced(self, nhl_command):
+        earlier, nylander, jones = self._entries()
+        feeds = [self._pbp(*earlier)] + [self._pbp(*earlier, nylander, jones)] * 2 + [self._pbp(*earlier, jones)] * 8
+        lines = self._run(nhl_command, feeds)
+        assert len(self._goals(lines)) == 3 and self._retractions(lines) == []
+
+    def test_a_phantom_after_the_later_goal_was_announced_is_not_announced(self, nhl_command):
+        # 2026-10-13: the later goal alone first, then the earlier entry that contradicts it
+        earlier, nylander, jones = self._entries()
+        feeds = ([self._pbp(*earlier), self._pbp(*earlier, jones), self._pbp(*earlier, nylander, jones)]
+                 + [self._pbp(*earlier, jones)] * 8)
+        lines = self._run(nhl_command, feeds)
+        assert len(self._goals(lines)) == 3 and self._retractions(lines) == []
+
+    def test_the_real_goal_waits_only_while_the_scores_disagree(self, nhl_command):
+        earlier, nylander, jones = self._entries()
+        feeds = [self._pbp(*earlier), self._pbp(*earlier, nylander, jones), self._pbp(*earlier, jones)]
+        assert len(self._goals(self._run(nhl_command, feeds[:2]))) == 2
+        assert len(self._goals(self._run(nhl_command, feeds))) == 3
+
+    def test_goals_are_announced_once_the_hold_runs_out(self, nhl_command):
+        # a feed whose running scores stay wrong must not silence the game
+        earlier, nylander, jones = self._entries()
+        feeds = [self._pbp(*earlier)] + [self._pbp(*earlier, nylander, jones)] * (self.HOLD + 1)
+        assert len(self._goals(self._run(nhl_command, feeds[:-1]))) == 2
+        assert len(self._goals(self._run(nhl_command, feeds))) == 4
+
+    def test_a_new_goal_is_not_held_when_the_scores_agree(self, nhl_command):
+        earlier, _, jones = self._entries()
+        lines = self._run(nhl_command, [self._pbp(*earlier), self._pbp(*earlier, jones)])
+        assert len(self._goals(lines)) == 3
+
+    def test_goals_in_the_feed_at_tracking_start_are_not_held(self, nhl_command):
+        earlier, nylander, jones = self._entries()
+        record = nhl_command._resolve_goals(self._pbp(*earlier, nylander, jones), {}, seed=True)[2]
+        assert len([key for key in record if key[0] == "score"]) == 4
+
+    def test_the_hold_is_journaled(self, nhl_command, capsys):
+        self._run(nhl_command, self._night())
+        out = capsys.readouterr().out
+        assert ("NHL: game 1: the feed's running scores disagree, holding goal (team 10, 2-1) as event [653] up to "
+                f"{self.HOLD} poll(s)") in out
+        assert "NHL: game 1: the feed's running scores agree again after 1 poll(s)" in out
+
+    def test_the_end_of_the_hold_is_journaled(self, nhl_command, capsys):
+        earlier, nylander, jones = self._entries()
+        self._run(nhl_command, [self._pbp(*earlier)] + [self._pbp(*earlier, nylander, jones)] * (self.HOLD + 1))
+        assert (f"NHL: game 1: the feed's running scores still disagree after {self.HOLD} poll(s), announcing goal "
+                "(team 10, 2-1) as event [653]") in capsys.readouterr().out
+
+    # -- the rule on its own ------------------------------------------------
+
+    def test_scores_that_only_go_up_agree(self, nhl_command):
+        earlier, _, jones = self._entries()
+        assert nhl_command._running_scores_agree([*earlier, jones])
+
+    def test_a_score_that_goes_down_disagrees(self, nhl_command):
+        earlier, nylander, jones = self._entries()
+        assert not nhl_command._running_scores_agree([*earlier, nylander, jones])
+
+    def test_play_order_does_not_matter_only_period_and_clock(self, nhl_command):
+        earlier, nylander, jones = self._entries()
+        assert not nhl_command._running_scores_agree([jones, *earlier, nylander])
+        assert nhl_command._running_scores_agree([jones, *earlier])
+
+    def test_goals_without_a_clock_or_score_are_left_out(self, nhl_command):
+        earlier, nylander, jones = self._entries()
+        nylander["timeInPeriod"] = None
+        jones_no_score = dict(jones, details=dict(jones["details"], homeScore=None))
+        assert nhl_command._running_scores_agree([*earlier, nylander, jones])
+        assert nhl_command._running_scores_agree([*earlier, jones_no_score, self._entries()[1]])
+
+    def test_shootout_goals_are_left_out(self, nhl_command):
+        earlier, _, _ = self._entries()
+        shootout = goal_play(event_id=900, period_number=5, period_type="SO", time_in_period="00:00",
+                             home_score=0, away_score=0)
+        assert nhl_command._running_scores_agree([*earlier, shootout])
