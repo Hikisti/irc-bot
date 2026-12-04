@@ -6,7 +6,8 @@ Each lock is compiled again in a scratch folder from its .in file and a copy of 
 command does but with every hash read fresh from PyPI. pip-compile keeps the lock's pins, so the packages and
 versions must come out the same, and every hash in the lock must be one PyPI lists for that version. A hash
 PyPI added since is not a difference: maintainers upload wheels for a release after it is out (2026-11-30, an
-lxml wheel the day after the lock was compiled), and an exact comparison would fail with nothing changed.
+lxml wheel the day after the lock was compiled), and an exact comparison would fail with nothing changed. A lock
+must also be plain ASCII with no coding declaration, so that pip reads the same text as this check.
 
     python -m pip install --require-hashes --only-binary=:all: -r requirements-tools.txt   # its own venv
     python tools/lock_check.py
@@ -20,6 +21,9 @@ import tempfile
 from pathlib import Path
 
 COMMENT = re.compile(r"(^|\s+)#.*$")
+# pip decodes a requirements file by a coding declaration in a comment among its first two lines (PEP 263, as
+# pip's req_file does), so under one a comment here can hold a pin pip installs.
+CODING = re.compile(rb"coding[:=]")
 HASHED_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)((?:\s+--hash=sha256:[0-9a-f]{64})+)")
 HASH = re.compile(r"--hash=(sha256:[0-9a-f]{64})")
 
@@ -38,6 +42,18 @@ def logical_lines(text: str) -> list:
         joined.append(pending)
     stripped = (COMMENT.sub("", line).strip() for line in joined)
     return [line for line in stripped if line]
+
+
+def encoding_problems(data: bytes) -> list:
+    """Why pip might read these bytes as other text than this check does: a byte outside ASCII (a BOM included)
+    or a coding declaration in a comment among the first two lines. pip-compile writes plain ASCII with
+    neither."""
+    problems = []
+    if any(byte > 0x7F for byte in data):
+        problems.append("not plain ASCII (pip may decode it differently)")
+    if any(line.startswith(b"#") and CODING.search(line) for line in data.split(b"\n")[:2]):
+        problems.append("declares an encoding, which pip would decode it by")
+    return problems
 
 
 def read_lock(text: str) -> tuple:
@@ -105,7 +121,8 @@ def main() -> int:
                 print(f"{lock}: pip-compile failed (exit {error.returncode}):\n{error.stderr.strip()}")
                 status = 2
                 continue
-        differences = compile_differences((ROOT / lock).read_text(), compiled)
+        data = (ROOT / lock).read_bytes()
+        differences = encoding_problems(data) + compile_differences(data.decode("utf-8", "replace"), compiled)
         if differences:
             print(f"{lock}: differs from pip-compile's output from {source}:")
             print("\n".join(f"  {line}" for line in differences))

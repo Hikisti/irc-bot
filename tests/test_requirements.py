@@ -132,3 +132,45 @@ def test_the_exit_status_says_match_difference_or_failure(monkeypatch, capsys):
         raise subprocess.CalledProcessError(1, "pip-compile", stderr="no route to PyPI")
     monkeypatch.setattr(lock_check, "compile_lock", unreachable)
     assert lock_check.main() == 2 and "no route to PyPI" in capsys.readouterr().out
+
+
+# -- the bytes pip decodes: a lock must be the same text to pip and to the check -------------------------------
+
+def test_the_committed_locks_are_plain_ascii_with_no_encoding_declaration():
+    from lock_check import encoding_problems
+    for lock in LOCKS:
+        assert encoding_problems((ROOT / lock).read_bytes()) == [], lock
+
+
+def test_a_coding_declaration_is_reported_since_pip_would_decode_by_it():
+    # Under utf-7, "+AAo-" is a newline to pip: the comment line holds a pin the check would not see.
+    from lock_check import encoding_problems
+    data = (f"#\n# coding: utf-7\n#    via x+AAo-hidden==1.0 --hash=sha256:{'a' * 64}\n"
+            + _lock(("foo==1.0", "a"))).encode("ascii")
+    assert set(read_lock(data.decode("ascii"))[0]) == {"foo"}
+    assert "hidden" in data.decode("utf-7")
+    assert encoding_problems(data) == ["declares an encoding, which pip would decode it by"]
+
+
+def test_a_bom_or_other_non_ascii_byte_is_reported():
+    from lock_check import encoding_problems
+    assert encoding_problems(b"\xef\xbb\xbf" + _lock(("foo==1.0", "a")).encode()) == [
+        "not plain ASCII (pip may decode it differently)"]
+    assert encoding_problems("# via fö\n".encode()) == ["not plain ASCII (pip may decode it differently)"]
+
+
+def test_the_word_coding_after_the_first_two_lines_is_not_a_declaration():
+    # pip reads a declaration only in the first two lines, as Python does
+    from lock_check import encoding_problems
+    assert encoding_problems(b"#\n#\n#    via coding: utf-7\n") == []
+
+
+def test_main_reports_an_encoding_problem(monkeypatch, tmp_path, capsys):
+    import lock_check
+    for lock in LOCKS:
+        (tmp_path / lock).write_bytes((ROOT / lock).read_bytes())
+    (tmp_path / "requirements.txt").write_bytes(b"# -*- coding: utf-7 -*-\n" + (ROOT / "requirements.txt").read_bytes())
+    monkeypatch.setattr(lock_check, "ROOT", tmp_path)
+    monkeypatch.setattr(lock_check, "compile_lock", lambda lock, *_: (ROOT / lock).read_text())
+    assert lock_check.main() == 1
+    assert "requirements.txt: differs" in capsys.readouterr().out
