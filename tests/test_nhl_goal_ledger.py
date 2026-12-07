@@ -386,6 +386,19 @@ class TestRetraction:
         assert len(lines) == 2 and "P1 X" in lines[0] and "P2 X" in lines[1]
         assert self._retractions(lines) == []
 
+    def test_a_replacement_by_a_new_scorer_is_journaled(self, nhl_command, capsys):
+        # 2026-12-05 (#114): the channel gets an ordinary second GOAL line, so the journal says it was a correction
+        old, new = self._goal(1, scorer=1, time_in_period="01:15"), self._goal(2, scorer=2, time_in_period="01:16")
+        self._run(nhl_command, [self._pbp(old), self._pbp(new)])
+        assert ("NHL: game 1: goal (team 20, 0-1) as event [2] replaces goal 01:15 3rd by P1 X at the same score, "
+                "announcing the new entry: 01:16 3rd by P2 X") in capsys.readouterr().out
+
+    def test_a_new_scorer_at_the_score_of_a_seeded_goal_is_not_journaled_as_a_correction(self, nhl_command, capsys):
+        # nothing was posted for a goal already in the feed when tracking started, so no line is being corrected
+        record = {("score", self.AWAY, 0, 1): seeded(1)}
+        lines = self._run(nhl_command, [self._pbp(self._goal(2, scorer=2))], seeded_record=record)
+        assert len(self._goals(lines)) == 1 and "announcing the new entry" not in capsys.readouterr().out
+
     def test_the_same_goal_re_keyed_with_a_new_id_and_clock_is_not_announced_again(self, nhl_command, capsys):
         # real case (#60): removed and re-listed in the same poll, a new id, the clock a second earlier
         old = self._goal(1, scorer=1, time_in_period="13:21")

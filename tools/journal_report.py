@@ -74,6 +74,9 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
     ("replaced_after_move", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) replaces "
                                        r"goal (?P<label>.+?) by (?P<name>.+?), which moved to \((?P<moved>.*?)\) and left "
                                        r"the feed, not retracting it$")),
+    ("corrected", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) replaces goal "
+                             r"(?P<label>.+?) by (?P<name>.+?) at the same score, announcing the new entry: "
+                             r"(?P<new_label>.+?) by (?P<new_name>.+)$")),
     ("scores_held", re.compile(r"^NHL: game (?P<gid>\d+): the feed's running scores disagree, holding goal "
                                r"\((?P<key>.*?)\) as event (?P<ids>\[.*?\]) up to (?P<n>\d+) poll\(s\)$")),
     ("scores_agree", re.compile(r"^NHL: game (?P<gid>\d+): the feed's running scores agree again after "
@@ -432,6 +435,12 @@ def render(report):
                    f"{len(ev['replaced_after_move'])} time(s)")
         for e in ev["replaced_after_move"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) replaces {e['label']} by {e['name']}")
+    if ev["corrected"]:
+        out.append(f"  a posted goal replaced by a new entry at the same score, announced as another GOAL line (#114): "
+                   f"{len(ev['corrected'])} time(s)")
+        for e in ev["corrected"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) {e['label']} by {e['name']} -> "
+                       f"{e['new_label']} by {e['new_name']}")
     if ev["scores_held"]:
         out.append(f"  new goals held while the feed's running scores disagreed (#47): {len(ev['scores_held'])} goal(s), "
                    f"scores agreed again {len(ev['scores_agree'])} time(s), announced after the hold "

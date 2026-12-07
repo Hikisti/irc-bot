@@ -239,8 +239,14 @@ class NHLGoalLedgerMixin:
                       f"{posted['label']} by {posted['scorer_name']}, which moved to {self._key_text(replaced)} "
                       f"and left the feed, not retracting it")
             entry = self._entry_to_announce(plays)
+            info = None if seed else self._posted_info(pbp, entry)
+            if info is not None and rec is not None and rec["posted"] is not None:
+                old = rec["posted"]
+                print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} replaces goal "
+                      f"{old['label']} by {old['scorer_name']} at the same score, announcing the new entry: "
+                      f"{info['label']} by {info['scorer_name']}")
             new.append(entry)
-            record[key] = self._new_record(ids, None if seed else self._posted_info(pbp, entry))
+            record[key] = self._new_record(ids, info)
 
         # A feed with no plays at all, or with no goals while two or more announced
         # ones are missing, looks like a broken response, not a run of disallowed

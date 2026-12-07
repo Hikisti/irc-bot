@@ -603,6 +603,24 @@ class TestLevelFinal:
         assert "replaced by a new scorer at its old score, not retracted (#112): 1 time(s)" in text
         assert "game 7: goal (team 10, 2-2) replaces 04:47 2nd by Philip Broberg" in text
 
+    def test_the_bots_own_114_line_round_trips_and_is_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play, make_pbp, roster_spot
+        nhl = NHLCommand()
+        ekblad = goal_play(event_id=88, scoring_player_id=4, home_score=0, away_score=1, time_in_period="01:15")
+        reinhart = goal_play(event_id=91, scoring_player_id=5, home_score=0, away_score=1, time_in_period="01:16")
+        roster = [roster_spot(4, "Aaron", "Ekblad"), roster_spot(5, "Sam", "Reinhart")]
+        record = {}
+        for plays in ([ekblad], [reinhart]):
+            _, _, record = nhl._resolve_goals(make_pbp(game_id=7, plays=plays, roster=roster), record)
+        lines = [line("18:12:03", text) for text in capsys.readouterr().out.splitlines()]
+        events = [e for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        assert [(e["kind"], e["label"], e["name"], e["new_label"], e["new_name"]) for e in events] == \
+            [("corrected", "01:15 1st", "Aaron Ekblad", "01:16 1st", "Sam Reinhart")]
+        text = jr.render(report(*lines))
+        assert "announced as another GOAL line (#114): 1 time(s)" in text
+        assert "18:12:03 game 7: goal (team 10, 0-1) 01:15 1st by Aaron Ekblad -> 01:16 1st by Sam Reinhart" in text
+
     def test_the_bots_own_113_line_round_trips_and_is_reported(self, capsys):
         from nhl_command import NHLCommand
         from tests.nhl_test_helpers import html_response, make_pbp
