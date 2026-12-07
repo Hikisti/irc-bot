@@ -83,6 +83,8 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
     ("guard", re.compile(r"^NHL: game (?P<gid>\d+): the feed shows no goal for (?P<n>\d+) announced one\(s\), "
                          r"not counting this poll as a miss$")),
     ("found", re.compile(r"^NHL: game (?P<gid>\d+): attendance (?P<att>\d+) found (?P<s>\d+) s after the FINAL line$")),
+    ("implausible", re.compile(r"^NHL: game (?P<gid>\d+): attendance (?P<att>\d+) in the game report is above "
+                               r"(?P<max>\d+), leaving it out$")),
     ("disagree", re.compile(r"^NHL: game (?P<gid>\d+): the play-by-play header says (?P<header>.+?) at FINAL, "
                             r"the score endpoint says (?P<endpoint>.+?); using the endpoint's$")),
     ("no_endpoint", re.compile(r"^NHL: game (?P<gid>\d+): no result from the score endpoint for the FINAL line, "
@@ -440,6 +442,11 @@ def render(report):
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: scores agreed again after {e['n']} poll(s)")
         for e in ev["scores_announced"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) announced after the hold")
+    if ev["implausible"]:
+        out.append(f"  an attendance figure in the game report above the maximum, left out (#113): "
+                   f"{len(ev['implausible'])} time(s)")
+        for e in ev["implausible"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: {e['att']}")
     if ev["mark_from_plays"]:
         out.append(f"  FINAL given its overtime mark from the plays (header and endpoint had none): "
                    f"{len(ev['mark_from_plays'])}")

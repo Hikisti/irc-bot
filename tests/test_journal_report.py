@@ -603,6 +603,20 @@ class TestLevelFinal:
         assert "replaced by a new scorer at its old score, not retracted (#112): 1 time(s)" in text
         assert "game 7: goal (team 10, 2-2) replaces 04:47 2nd by Philip Broberg" in text
 
+    def test_the_bots_own_113_line_round_trips_and_is_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import html_response, make_pbp
+        nhl = NHLCommand()
+        with patch.object(nhl.session, "get", return_value=html_response("Attendance 171,549 at Bridgestone Arena")):
+            assert nhl._fetch_attendance(make_pbp(game_id=7, season=20262027)) is None
+        lines = [line("21:32:55", text) for text in capsys.readouterr().out.splitlines()]
+        events = [e for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        assert [(e["kind"], e["gid"], e["att"], e["max"]) for e in events] == \
+            [("implausible", "7", "171549", str(nhl.MAX_ATTENDANCE))]
+        text = jr.render(report(*lines))
+        assert "an attendance figure in the game report above the maximum, left out (#113): 1 time(s)" in text
+        assert "21:32:55 game 7: 171549" in text
+
     def test_the_overtime_mark_line_is_parsed_counted_and_listed(self):
         e = jr.parse_line(line("02:48:34", "NHL: game 2026020161: FINAL without an overtime mark, the plays say 3-2 OT; using the plays' mark"), YEAR)
         assert (e["kind"], e["gid"], e["plays"]) == ("mark_from_plays", "2026020161", "3-2 OT")

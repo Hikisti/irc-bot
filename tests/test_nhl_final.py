@@ -706,3 +706,75 @@ class TestAttendanceSummary:
         with patch.object(nhl_command, "_retry_missing_attendance", side_effect=RuntimeError("boom")):
             assert self._poll(nhl_command, bot, {1: "FINAL", 2: "FINAL"}, {1: 18000, 2: 17000}) is True
         assert any("FINAL:" in m for m in self._sent(bot))
+
+
+class TestImplausibleAttendance:
+    """Issue #113: 2026-12-05, Nashville - Columbus. The FINAL line went out without attendance, the retry two
+    minutes later found 171549 in the game report, and the end-of-slate list showed it. The report now says
+    17,159: it most likely had a mistyped figure for a while. The page as it was then was not saved, so its
+    text here is a guess (`171,549`; `17,1549` parses the same)."""
+
+    GAME = 2026020466
+    WRONG = '<td align="center">Attendance 171,549&nbsp;at&nbsp;Bridgestone Arena</td>'
+    RIGHT = '<td align="center">Attendance 17,159&nbsp;at&nbsp;Bridgestone Arena</td>'
+
+    def _night(self, corrected_at=None):
+        """The report at each of the bot's polls: not out yet at the FINAL line and for the next three
+        polls, the wrong figure from the fifth (21:32:55 is 121 s after the line), and from `corrected_at`
+        on the figure the report has now."""
+        pages = [html_response("", status_code=404)] * 4 + [html_response(self.WRONG)] * 2
+        if corrected_at is not None:
+            pages = pages[:corrected_at] + [html_response(self.RIGHT)] * (len(pages) + 2 - corrected_at)
+        return pages
+
+    def _run(self, nhl_command, pages, after_window=False):
+        bot = MagicMock()
+        nhl_command._channels["#nhl.fi"] = {"stop_event": MagicMock(), "thread": None, "games": {
+            self.GAME: {"home_id": 10, "away_id": 20, "announced": {}, "ended": False, "slate": "2026-12-05",
+                        "final_seen": ()}
+        }}
+        games = {self.GAME: make_schedule_game(gid=self.GAME, game_state="FINAL", home_score=1, away_score=2)}
+        pbp = make_pbp(game_id=self.GAME, home_score=1, away_score=2, game_state="FINAL", season=20262027,
+                       home_abbrev="NSH", away_abbrev="CBJ", home_place="Nashville", home_common="Predators",
+                       away_place="Columbus", away_common="Blue Jackets")
+        pbp["startTimeUTC"] = "2026-12-05T19:00:00Z"
+        stopped = False
+        with patch.object(nhl_command, "_fetch_tracked_games", return_value=games), \
+                patch.object(nhl_command, "_fetch_play_by_play", return_value=pbp), \
+                patch.object(nhl_command, "_official_result", return_value=None), \
+                patch.object(nhl_command.session, "get", side_effect=pages):
+            for poll in range(len(pages)):
+                if after_window and poll == len(pages) - 1:
+                    final = nhl_command._channels["#nhl.fi"]["games"][self.GAME]["final"]
+                    final["at"] -= nhl_command.ATTENDANCE_RETRY_SECONDS + 1
+                stopped = nhl_command._poll_once(bot, "#nhl.fi")
+                if stopped:
+                    break
+        return [c[0][1] for c in bot.send_message.call_args_list], stopped
+
+    def test_the_night_as_it_happened_the_wrong_figure_stays_out_and_the_corrected_one_is_listed(self, nhl_command):
+        sent, stopped = self._run(nhl_command, self._night(corrected_at=6))
+        assert stopped
+        assert sent[0] == f"{nhl_command.FINAL_PREFIX} Nashville Predators 1-2 Columbus Blue Jackets"
+        assert not any("171549" in m for m in sent)
+        assert sent[-1] == "NHL results 5.12.: NSH 1-2 CBJ (17159)"
+
+    def test_a_wrong_figure_never_corrected_in_the_retry_window_is_left_out(self, nhl_command):
+        sent, stopped = self._run(nhl_command, self._night(), after_window=True)
+        assert stopped
+        assert not any("171549" in m for m in sent)
+        assert not any(m.startswith("NHL results") for m in sent)  # no figure arrived late, so no list
+
+    @pytest.mark.parametrize("html", ["Attendance 171,549 at Bridgestone Arena", "Attendance 17,1549 at Bridgestone Arena"])
+    def test_a_figure_above_the_maximum_is_not_found_and_says_so_in_the_journal(self, nhl_command, html, capsys):
+        with patch.object(nhl_command.session, "get", return_value=html_response(html)):
+            assert nhl_command._fetch_attendance(make_pbp(game_id=self.GAME, season=20262027)) is None
+        assert (f"NHL: game {self.GAME}: attendance 171549 in the game report is above "
+                f"{nhl_command.MAX_ATTENDANCE}, leaving it out") in capsys.readouterr().out
+
+    def test_the_rule_on_its_own(self, nhl_command):
+        assert nhl_command._plausible_attendance(17159)
+        assert nhl_command._plausible_attendance(105491)  # the record: an outdoor game, 2014
+        assert nhl_command._plausible_attendance(nhl_command.MAX_ATTENDANCE)
+        assert not nhl_command._plausible_attendance(nhl_command.MAX_ATTENDANCE + 1)
+        assert not nhl_command._plausible_attendance(171549)

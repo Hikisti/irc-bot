@@ -30,6 +30,10 @@ class NHLFinalMixin:
     # 420 s missed 7 games on four nights (issue #65), each one there the next day.
     ATTENDANCE_RETRY_SECONDS = 900
 
+    # The report once had 171549 for a while (2026-12-05, a crowd of 17,159: issue #113). Just above NHL's record
+    # crowd (105,491, an outdoor game), so no real figure is ever dropped.
+    MAX_ATTENDANCE = 110_000
+
     FINAL_SCORE_MAX_AGE_SECONDS = 3
 
     # A FINAL line is never posted for a level score (see _announce_end): it waits up to this many polls
@@ -223,4 +227,15 @@ class NHLFinalMixin:
         if not match:
             return None
         digits = match.group(1).replace(",", "")
-        return int(digits) if digits.isdigit() and int(digits) > 0 else None
+        if not digits.isdigit() or int(digits) <= 0:
+            return None
+        if not self._plausible_attendance(int(digits)):
+            print(f"NHL: game {game_id}: attendance {int(digits)} in the game report is above "
+                  f"{self.MAX_ATTENDANCE}, leaving it out")
+            return None
+        return int(digits)
+
+    def _plausible_attendance(self, figure) -> bool:
+        """Whether a figure read from the game report can be a real crowd. One that can't is treated as not found,
+        so the retry goes on and a corrected report still gets its figure on the line."""
+        return figure <= self.MAX_ATTENDANCE
