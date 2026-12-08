@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ if SRC_DIR not in sys.path:
 # failure slipped through once. A test that needs a key sets it itself.
 os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
+from liiga_command import LiigaCommand  # noqa: E402 - needs src/ on the path, set above
 from nhl_command import NHLCommand  # noqa: E402 - needs src/ on the path, set above
 from tests.nhl_test_helpers import html_response  # noqa: E402
 
@@ -67,4 +69,17 @@ def nhl_command():
     # cares patches session.get itself. Nothing in the NHL test files may
     # reach the real network.
     command.session.get = MagicMock(return_value=html_response("", status_code=404))
+    return command
+
+
+# The clock the tests see: 18:00 Helsinki time on the day of make_game's default game (it started at 17:00
+# Helsinki time, ends at 20:00). The tracker's rules about a game that never started and about the change of
+# day depend on "now", so no test is allowed to depend on the real clock.
+FIXED_NOW = datetime.datetime(2026, 9, 5, 15, 0, tzinfo=datetime.timezone.utc).astimezone(LiigaCommand.HELSINKI_TZ)
+
+
+@pytest.fixture
+def liiga_command():
+    command = LiigaCommand()
+    command._now = lambda: FIXED_NOW
     return command

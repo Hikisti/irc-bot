@@ -4,8 +4,8 @@ import pytest
 
 from liiga_command import LiigaCommand
 from liiga_scoreboard import period_status, snapshot_rank
-from tests.conftest import make_json_response
-from tests.test_liiga_command import FIXED_NOW, make_game
+from tests.conftest import FIXED_NOW, make_json_response
+from tests.test_liiga_command import make_game
 
 TODAY = FIXED_NOW.strftime("%Y-%m-%d")  # 2026-09-05, 18:00 Helsinki
 YESTERDAY = "2026-09-04"
