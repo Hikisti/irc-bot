@@ -28,8 +28,8 @@ Heikki for it) holds the server access details and runbook.
   meaningful.
 - Tests follow the `src/` modules under `tests/` (the Liiga goal ledger's are
   still in `tests/test_liiga_command.py`). Shared builders: `tests/conftest.py`
-  (`make_json_response`, the `nhl_command` fixture), `tests/nhl_test_helpers.py`,
-  `tests/pesis_test_helpers.py`. No test touches the network.
+  (`make_json_response`, the `nhl_command` and `liiga_command` fixtures),
+  `tests/nhl_test_helpers.py`, `tests/pesis_test_helpers.py`. No test touches the network.
 
 ## Architecture
 
@@ -56,10 +56,13 @@ Heikki for it) holds the server access details and runbook.
     line, attendance, the end-of-slate list). A game's FINAL is posted by the *second* poll in
     which it is final (#70), so a test that ends a game must poll twice or
     seed `"final_seen": ()` in the previous state.
-  - Liiga: `liiga_goal_ledger.py`. Every announced goal is kept under each
-    identity it has had: event id; period, game time and scorer; scorer and
-    running score. A goal that stays out of the feed for four polls is
-    retracted with `NO GOAL:`, without a reason, because the feed gives none.
+  - Liiga: `liiga_goal_ledger.py`, `liiga_goal_format.py` (the GOAL line, its
+    tags, the score after a shootout's winning shot, the clock) and
+    `liiga_final.py` (the FINAL line, its (OT)/(SO), attendance). The ledger
+    keeps every announced goal under each identity it has had: event id;
+    period, game time and scorer; scorer and running score. A goal that stays
+    out of the feed for four polls is retracted with `NO GOAL:`, without a
+    reason, because the feed gives none.
   - Pesis: event parsing, player names and data fetching mixins;
     `SuperpesisCommand`/`YkkospesisCommand` are thin subclasses.
   - Shared: `TeamNextMixin` (`src/team_next.py`), `next <team> [count]` for

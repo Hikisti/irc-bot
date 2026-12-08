@@ -44,7 +44,11 @@ Wait for Heikki's yes before moving anything.
   old class's base list (the mixin goes into it, placed so the MRO resolves as before; a mixin that
   overrides a `LiveTrackerCommand` method must come ahead of it, as `SUBCOMMANDS` mixins do).
 - Move the tests that cover the moved code into `tests/test_<new module>.py`, also unchanged.
-  Shared builders stay in `tests/conftest.py` and the `*_test_helpers.py` modules.
+  Shared builders stay in `tests/conftest.py` and the `*_test_helpers.py` modules. Plain helpers
+  can be imported from the old test file, but a fixture the moved tests take as an argument
+  can't: ruff reads the import plus the argument as a redefinition (F811). Move that fixture,
+  unchanged, to `tests/conftest.py` (the Liiga split did this with `liiga_command` and
+  `FIXED_NOW`).
 - **Patch targets follow the code.** The tests patch by module path (`patch("liiga_scoreboard.time.monotonic")`,
   `patch("irc_bot.socket.socket")`). When moved code uses a patched name, every patch of it moves
   to the new module's path. That is the one kind of test line allowed to change; list each one in
