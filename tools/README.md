@@ -90,6 +90,19 @@ bot's own.
 game date). `hours` is the longest the script runs; each also stops by itself when its games are
 over. Running a script without arguments prints its usage.
 
+### `untappd_probe.py` - the Untappd API's real reply fields
+
+A one-off for the `!beer` idea: the API documentation leaves the reply fields out, so this makes the
+calls a `!beer` command would make (beer search, beer info with `compact=true` for the top hit,
+trending) and prints each reply's shape (field path, type, a short sample), the HTTP status and the
+rate-limit headers. `--user USERNAME` adds that user's check-in feed, printed as types only.
+
+    .venv/bin/python tools/untappd_probe.py ["brewery beer"] [--user USERNAME]
+
+The key comes from `UNTAPPD_CLIENT_ID` and `UNTAPPD_CLIENT_SECRET` in `.env`. It is personal under the
+API terms and travels in the query string, so no URL is printed and both values are scrubbed from the
+output. At most four calls (of the key's 100 an hour); nothing is written to disk.
+
 ## How they are used
 
 1. Start the matching probe before the games (it can run all day), and `!nhl start` / `!liiga start`

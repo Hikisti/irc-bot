@@ -17,6 +17,7 @@ import liiga_sampler  # noqa: E402
 import pre_push  # noqa: E402
 import probe_common  # noqa: E402
 import start_extras  # noqa: E402
+import untappd_probe  # noqa: E402
 
 ROSTER = [{"playerId": i, "firstName": {"default": n}, "lastName": {"default": "X"}}
           for i, n in ((1, "Alice"), (2, "Bob"), (3, "Cara"), (4, "Dan"))]
@@ -1093,3 +1094,66 @@ class TestGoalCheck:
         monkeypatch.setattr(goal_check, "check", lambda entries, command: seen.append(entries) or ({}, 0))
         assert goal_check.main([str(path), "--year", "2025"]) == 0
         assert seen[0][0]["ts"].year == 2025 and "Summary: 0 goal(s) posted" in capsys.readouterr().out
+
+
+def test_untappd_probe_scrub_replaces_every_secret_and_skips_empty_ones():
+    assert untappd_probe.scrub("id=abc&secret=xyz", ("abc", "xyz", None, "")) == "id=<redacted>&secret=<redacted>"
+
+
+def test_untappd_probe_shape_walks_dicts_and_the_first_list_item():
+    reply = {"meta": {"code": 200}, "items": [{"beer": {"bid": 1, "beer_name": "K" * 70}}, {"x": 1}],
+             "empty": [], "none": None}
+    lines = untappd_probe.shape(reply)
+    assert lines == [
+        "meta: dict (1 keys)",
+        "meta.code: int = 200",
+        "items: list (2 items)",
+        "items[]: dict (1 keys)",
+        "items[].beer: dict (2 keys)",
+        "items[].beer.bid: int = 1",
+        "items[].beer.beer_name: str = " + "K" * 60 + "...",
+        "empty: list (0 items)",
+        "none: NoneType",
+    ]
+
+
+def test_untappd_probe_shape_without_values_prints_types_only():
+    assert untappd_probe.shape({"user": {"user_name": "someone"}}, with_values=False) == [
+        "user: dict (1 keys)", "user.user_name: str"]
+
+
+def test_untappd_probe_first_beer_id_tolerates_other_shapes():
+    hit = {"response": {"beers": {"items": [{"beer": {"bid": 4499}}]}}}
+    assert untappd_probe.first_beer_id(hit) == 4499
+    assert untappd_probe.first_beer_id({"response": {"beers": {"items": []}}}) is None
+    assert untappd_probe.first_beer_id({"response": []}) is None
+    assert untappd_probe.first_beer_id(None) is None
+
+
+def test_untappd_probe_without_keys_makes_no_call(monkeypatch, capsys):
+    monkeypatch.delenv("UNTAPPD_CLIENT_ID", raising=False)
+    monkeypatch.delenv("UNTAPPD_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr(untappd_probe.requests.Session, "get",
+                        lambda *a, **k: pytest.fail("no request without keys"))
+    assert untappd_probe.main([]) == 2
+    assert "must be set" in capsys.readouterr().out
+
+
+def test_untappd_probe_never_prints_the_key_or_user_from_a_failed_request(monkeypatch, capsys):
+    monkeypatch.setenv("UNTAPPD_CLIENT_ID", "the-id")
+    monkeypatch.setenv("UNTAPPD_CLIENT_SECRET", "the-secret")
+    calls = []
+
+    def failing_get(self, url, params=None, timeout=None):
+        calls.append(url)
+        assert len(calls) <= 4, "at most four calls"
+        raise untappd_probe.requests.ConnectionError(
+            f"{url}?client_id={params['client_id']}&client_secret={params['client_secret']}")
+
+    monkeypatch.setattr(untappd_probe.requests.Session, "get", failing_get)
+    assert untappd_probe.main(["--user", "somebody"]) == 0
+    out = capsys.readouterr().out
+    assert "request failed" in out
+    for secret in ("the-id", "the-secret", "somebody"):
+        assert secret not in out
+    assert len(calls) == 3  # search, trending, user feed: no beer info without a hit
