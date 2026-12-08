@@ -46,7 +46,8 @@ only after the push has been made):
   commit, which always says restart; treat it as a restart.
 - **A schedule not readable** - say which; with a restart, no-go until it reads or Heikki decides.
 - **Move check** - a commit that claims to be move-only may differ only in module docstrings,
-  imports and class lines. Any other changed line (a method body, a message) means it is not
+  imports, class lines, and test patch targets that follow the moved code to its new module (the
+  commit message lists them; see `/split-module`). Any other changed line (a method body, a message) means it is not
   move-only: report the lines and do not push it under that subject.
 - **Server details** - no-go. Name the file and line, or the commit whose message carries it (the
   script does not print the value); fix the commit (`git commit --amend`, or reword it before the
