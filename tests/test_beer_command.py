@@ -514,3 +514,23 @@ class TestTheLineFitsInOneIrcLine:
 
     def test_a_normal_line_is_unchanged(self):
         assert format_beer(info_reply()["response"]["beer"]) == EXPECTED
+
+
+class TestNoRedirects:
+    def test_requests_never_follow_a_redirect(self, beer_command):
+        with patch.object(beer_command.session, "get", side_effect=replies(search_reply(), info_reply())) as get:
+            beer_command.execute("kbs")
+        assert all(call.kwargs["allow_redirects"] is False for call in get.call_args_list)
+
+    @pytest.mark.parametrize("status", [301, 302, 307, 308])
+    def test_a_redirect_is_an_unexpected_reply(self, beer_command, status):
+        moved = make_json_response({}, status_code=status, reason="Moved")
+        with patch.object(beer_command.session, "get", side_effect=[moved]) as get:
+            assert beer_command.execute("kbs") == "Error: Unexpected reply from Untappd. (via Untappd)"
+        assert get.call_count == 1
+
+    def test_trending_refuses_a_redirect_too(self, trending_command):
+        with patch.object(trending_command.session, "get", side_effect=[make_json_response({}, status_code=302)]) as get:
+            assert trending_command.execute() == "Error: Unexpected reply from Untappd. (via Untappd)"
+        assert get.call_args.kwargs["allow_redirects"] is False
+

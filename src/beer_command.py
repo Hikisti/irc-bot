@@ -22,6 +22,10 @@ class _RateLimited(Exception):
     pass
 
 
+class _Redirected(Exception):
+    pass
+
+
 def format_abv(abv):
     """`12` or `12.0` -> "12%", `4.2` -> "4.2%"; the feed sends an int for some beers and a float for
     others. None for anything that is not a number."""
@@ -254,12 +258,18 @@ class UntappdClient(BaseCommand):
             f"{self.BASE_URL}{path}",
             params={**params, "client_id": self.client_id, "client_secret": self.client_secret},
             timeout=DEFAULT_TIMEOUT_SECONDS,
+            # The key is in the query string, and requests re-sends it to whatever a Location
+            # header names, so a redirect (to another host, or to http) is refused instead
+            # (security audit, 2026-12-09). The API answers directly.
+            allow_redirects=False,
         )
         remaining = remaining_calls(response.headers)
         if response.status_code == 429 or (remaining is not None and remaining <= 0):
             BUDGET.spent()
         if response.status_code == 429:
             raise _RateLimited
+        if 300 <= response.status_code < 400:
+            raise _Redirected
         response.raise_for_status()
         data = response.json()
         return data.get("response") if isinstance(data, dict) else None
@@ -309,6 +319,8 @@ class UntappdClient(BaseCommand):
             return lookup()
         except _RateLimited:
             return RATE_LIMITED
+        except _Redirected:
+            return UNEXPECTED_REPLY
         except Exception as e:
             return format_request_error(e, "Untappd")
 
