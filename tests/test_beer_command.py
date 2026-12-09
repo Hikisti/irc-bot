@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from beer_command import BeerCommand, format_abv, format_beer, format_count
+from beer_command import BeerCommand, TrendingCommand, format_abv, format_beer, format_count, format_trending
 from tests.conftest import make_json_response
 
 
@@ -176,3 +176,92 @@ class TestBeerCommand:
         with patch.object(beer_command.session, "get", side_effect=replies(empty)) as get:
             beer_command.execute("x" * 500)
         assert len(get.call_args.kwargs["params"]["q"]) == BeerCommand.MAX_QUERY_CHARS
+
+
+def trending_item(count, name, brewery="Brewery", bid=None):
+    return {"total_count": count, "your_count": 0,
+            "beer": {"bid": bid if bid is not None else count, "beer_name": name, "beer_style": "IPA", "beer_abv": 6},
+            "brewery": {"brewery_name": brewery}}
+
+
+def trending_reply(macro=(), micro=()):
+    return {"meta": {"code": 200}, "response": {
+        "macro": {"count": len(macro), "items": list(macro)},
+        "micro": {"count": len(micro), "items": list(micro)}}}
+
+
+@pytest.fixture
+def trending_command(monkeypatch):
+    monkeypatch.setenv("UNTAPPD_CLIENT_ID", "test-id")
+    monkeypatch.setenv("UNTAPPD_CLIENT_SECRET", "test-secret")
+    return TrendingCommand()
+
+
+class TestFormatTrending:
+    def test_both_lists_merged_most_checkins_first_top_five(self):
+        reply = trending_reply(
+            macro=[trending_item(379, "Radar Screen", "Moersleutel"), trending_item(340, "Guinness Draught", "Guinness"),
+                   trending_item(10, "Last")],
+            micro=[trending_item(624, "Light the Lamp", "Mason Ale Works"), trending_item(419, "Hollows", "The Hollows"),
+                   trending_item(320, "Ein Pale Ale", "Einbecker")])["response"]
+        assert format_trending(reply) == (
+            "Trending: Light the Lamp (Mason Ale Works) 624, Hollows (The Hollows) 419, Radar Screen (Moersleutel) 379, "
+            "Guinness Draught (Guinness) 340, Ein Pale Ale (Einbecker) 320 check-ins lately (via Untappd)")
+
+    def test_a_beer_in_both_lists_is_shown_once(self):
+        reply = trending_reply(macro=[trending_item(5, "Same", bid=1)], micro=[trending_item(5, "Same", bid=1)])
+        assert format_trending(reply["response"]) == "Trending: Same (Brewery) 5 check-ins lately (via Untappd)"
+
+    def test_odd_entries_are_skipped(self):
+        reply = trending_reply(macro=["x", {"beer": None}, {"total_count": "5", "beer": {"beer_name": "A"}},
+                                      {"total_count": True, "beer": {"beer_name": "B"}},
+                                      {"total_count": 3, "beer": {"beer_name": "C", "bid": [1]}, "brewery": None},
+                                      {"total_count": 2, "beer": {"beer_name": " "}}])
+        assert format_trending(reply["response"]) == "Trending: C 3 check-ins lately (via Untappd)"
+
+    @pytest.mark.parametrize("reply", [None, [], {}, {"macro": None, "micro": {"items": "x"}}, trending_reply()["response"]])
+    def test_nothing_to_show_gives_none(self, reply):
+        assert format_trending(reply) is None
+
+    def test_the_line_stops_before_it_gets_too_long(self):
+        reply = trending_reply(micro=[trending_item(100 - i, "N" * 150) for i in range(5)])["response"]
+        line = format_trending(reply)
+        assert len(line) <= 400
+        assert line.count("N" * 150) == 2
+
+    def test_one_overlong_entry_is_still_shown(self):
+        reply = trending_reply(micro=[trending_item(1, "N" * 500)])["response"]
+        assert "N" * 500 in format_trending(reply)
+
+
+class TestTrendingCommand:
+    def test_takes_no_arguments_and_has_help(self):
+        assert TrendingCommand.ALLOW_ARGS is False
+        assert TrendingCommand.HELP == "!trending"
+
+    def test_one_call_then_from_memory(self, trending_command):
+        body = trending_reply(micro=[trending_item(7, "Beer")])
+        with patch.object(trending_command.session, "get", side_effect=replies(body)) as get:
+            assert trending_command.execute() == "Trending: Beer (Brewery) 7 check-ins lately (via Untappd)"
+            assert trending_command.execute() == "Trending: Beer (Brewery) 7 check-ins lately (via Untappd)"
+        assert get.call_count == 1
+        assert get.call_args.args[0] == "https://api.untappd.com/v4/beer/trending"
+        assert get.call_args.kwargs["params"] == {"client_id": "test-id", "client_secret": "test-secret"}
+
+    def test_an_empty_or_odd_reply_is_an_error_line_and_not_remembered(self, trending_command):
+        with patch.object(trending_command.session, "get", side_effect=replies({}, {"response": {}})) as get:
+            assert trending_command.execute() == "Error: Unexpected reply from Untappd. (via Untappd)"
+            assert trending_command.execute() == "Error: Unexpected reply from Untappd. (via Untappd)"
+        assert get.call_count == 2
+
+    def test_rate_limit_and_errors(self, trending_command):
+        with patch.object(trending_command.session, "get", side_effect=replies(
+                make_json_response({}, status_code=429), make_json_response({}, status_code=503, reason="Unavailable"))):
+            assert "hourly limit is used up" in trending_command.execute()
+            assert trending_command.execute() == "Error: Untappd returned HTTP 503 Unavailable."
+
+    def test_missing_keys(self, monkeypatch):
+        monkeypatch.delenv("UNTAPPD_CLIENT_ID", raising=False)
+        monkeypatch.delenv("UNTAPPD_CLIENT_SECRET", raising=False)
+        with patch("beer_command.load_dotenv"):
+            assert "UNTAPPD_CLIENT_ID" in TrendingCommand().execute()

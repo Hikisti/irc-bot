@@ -44,8 +44,8 @@ UNTAPPD_CLIENT_SECRET=your_untappd_client_secret
   requests/day, no credit card required), needed for `!imdb`; if unset, `!imdb` replies with an
   error but the rest of the bot still starts and works fine. OMDb's free tier is licensed
   CC BY-NC 4.0 (non-commercial use only).
-- `UNTAPPD_CLIENT_ID` and `UNTAPPD_CLIENT_SECRET` — an Untappd API app's key, needed for `!beer`;
-  if unset, `!beer` replies with an error but the rest of the bot still starts and works fine. The
+- `UNTAPPD_CLIENT_ID` and `UNTAPPD_CLIENT_SECRET` — an Untappd API app's key, needed for `!beer` and
+  `!trending`; if unset, they reply with an error but the rest of the bot still starts and works fine. The
   key is personal under Untappd's API terms: never share it.
 
 None of these keys are required for the bot to start — each missing key only disables the one
@@ -80,6 +80,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 | Distance | `!distance` | `city1,city2` (or two single-word cities) | `!distance Kokkola,Vimpeli` |
 | IMDb | `!imdb` | movie/show title, optionally with `series`/`movie` first and/or a year last; or an IMDb ID/link | `!imdb terminator 2`, `!imdb series flipper 1995` |
 | Beer | `!beer` | beer name, best as brewery and beer | `!beer founders kbs` |
+| Trending beers | `!trending` | none | `!trending` |
 | NHL live tracker | `!nhl` | `start`, `stop`, `next`, `next <team> [count]`, `now`, or `results` | `!nhl now` |
 | Superpesis live tracker | `!superpesis` | `start`, `stop`, or `next` | `!superpesis start` |
 | Ykköspesis live tracker | `!ykkospesis` | `start`, `stop`, or `next` | `!ykkospesis start` |
@@ -222,6 +223,11 @@ The search ranks by check-ins, so naming the brewery and the beer finds the righ
 by Untappd; the bot is not affiliated with it. A lookup takes two of the key's 100 calls an hour,
 so a beer asked again within 10 minutes is answered from memory, and when the hour's calls are used
 up the reply says so.
+
+`!trending` lists the five beers with the most recent check-ins on Untappd, from both of its trending
+lists (big breweries and craft) merged, e.g. `Trending: Light the Lamp (Mason Ale Works) 624, The Hollows
+Meets Berging (The Hollows) 419, ... check-ins lately (via Untappd)`. It takes one call, and the list is
+kept for 10 minutes.
 
 `!nhl start` polls today's NHL games every 30s in the channel it was started in (same lifecycle,
 early-start guard, and already-finished guard as `!liiga start`), announcing goals and final scores

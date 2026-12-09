@@ -10,6 +10,7 @@ from request_errors import format_request_error
 
 ATTRIBUTION = "(via Untappd)"
 RATE_LIMITED = f"Error: the beer lookup's hourly limit is used up, try again later. {ATTRIBUTION}"
+UNEXPECTED_REPLY = f"Error: Unexpected reply from Untappd. {ATTRIBUTION}"
 
 
 class _RateLimited(Exception):
@@ -67,22 +68,61 @@ def format_beer(beer):
     return f"{title} - {score} - {link} {ATTRIBUTION}"
 
 
-class BeerCommand(BaseCommand):
-    """Looks up a beer's rating, style, ABV and brewery on Untappd: a search, then beer info for the
-    top hit, because a search hit carries no rating (probed 2026-12-08).
+def format_trending(reply, limit=5, max_chars=400):
+    """The reply line for a `/beer/trending` reply: both of its lists (`macro`, `micro`; Untappd's
+    "macro" holds craft beers too) merged, most check-ins first, as many of the top `limit` as fit in
+    `max_chars`. An entry without a name or count is skipped. None when nothing is left."""
+    entries = []
+    seen = set()
+    for group in ("macro", "micro"):
+        listing = reply.get(group) if isinstance(reply, dict) else None
+        items = listing.get("items") if isinstance(listing, dict) else None
+        for item in items if isinstance(items, list) else ():
+            if not isinstance(item, dict):
+                continue
+            beer = item.get("beer")
+            brewery = item.get("brewery")
+            count = item.get("total_count")
+            name = beer.get("beer_name") if isinstance(beer, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if isinstance(count, bool) or not isinstance(count, int):
+                continue
+            brewery_name = brewery.get("brewery_name") if isinstance(brewery, dict) else None
+            bid = beer.get("bid")
+            identity = bid if isinstance(bid, int) and not isinstance(bid, bool) else name
+            if identity in seen:
+                continue
+            seen.add(identity)
+            label = f"{name} ({brewery_name})" if isinstance(brewery_name, str) and brewery_name.strip() else name
+            entries.append((count, f"{label} {count}"))
+    entries.sort(key=lambda entry: entry[0], reverse=True)
+
+    shown = []
+    for _, text in entries[:limit]:
+        candidate = shown + [text]
+        if shown and len(_trending_line(candidate)) > max_chars:
+            break
+        shown = candidate
+    return _trending_line(shown) if shown else None
+
+
+def _trending_line(entries):
+    return f"Trending: {', '.join(entries)} check-ins lately {ATTRIBUTION}"
+
+
+class UntappdClient(BaseCommand):
+    """What the Untappd commands share: the key, the calls, a short in-memory cache and the rate limit.
 
     The key is personal under the API terms and travels in the query string, so nothing here prints
     or returns a request URL. The key allows 100 calls an hour for the whole bot, so replies are kept
     in memory for a few minutes; the terms allow no cache older than 24 hours and nothing on disk.
     """
 
-    ALIASES = ("!beer",)
-    HELP = "!beer <name>"
     BASE_URL = "https://api.untappd.com/v4"
     # The terms require an app-specific User-Agent and forbid "Untappd" in the app's name.
     USER_AGENT = "KukistiBot-Beer/1.0"
     CACHE_SECONDS = 600
-    MAX_QUERY_CHARS = 100
 
     def __init__(self):
         load_dotenv()
@@ -114,6 +154,26 @@ class BeerCommand(BaseCommand):
         data = response.json()
         return data.get("response") if isinstance(data, dict) else None
 
+    def _answer(self, lookup):
+        """`lookup()`'s reply, or the error line for a missing key, the rate limit or a failed call."""
+        if not self.client_id or not self.client_secret:
+            return "Error: UNTAPPD_CLIENT_ID and UNTAPPD_CLIENT_SECRET are not set in environment."
+        try:
+            return lookup()
+        except _RateLimited:
+            return RATE_LIMITED
+        except Exception as e:
+            return format_request_error(e, "Untappd")
+
+
+class BeerCommand(UntappdClient):
+    """Looks up a beer's rating, style, ABV and brewery on Untappd: a search, then beer info for the
+    top hit, because a search hit carries no rating (probed 2026-12-08)."""
+
+    ALIASES = ("!beer",)
+    HELP = "!beer <name>"
+    MAX_QUERY_CHARS = 100
+
     def _search(self, query):
         """The top hit's bid, or None for no hit. Cached by the normalized query."""
         key = ("search", query.casefold())
@@ -142,22 +202,37 @@ class BeerCommand(BaseCommand):
             self._store(key, beer)
         return beer
 
+    def _lookup(self, query):
+        bid = self._search(query)
+        if bid is None:
+            return f"No beer found for '{query}'. {ATTRIBUTION}"
+        beer = self._beer_info(bid)
+        line = format_beer(beer) if isinstance(beer, dict) else None
+        return line or UNEXPECTED_REPLY
+
     def execute(self, args):
         query = " ".join((args or "").split())
         if not query:
             return "Usage: !beer <name>, best as brewery and beer (e.g., !beer founders kbs)"
-        if not self.client_id or not self.client_secret:
-            return "Error: UNTAPPD_CLIENT_ID and UNTAPPD_CLIENT_SECRET are not set in environment."
         query = query[:self.MAX_QUERY_CHARS]
+        return self._answer(lambda: self._lookup(query))
 
-        try:
-            bid = self._search(query)
-            if bid is None:
-                return f"No beer found for '{query}'. {ATTRIBUTION}"
-            beer = self._beer_info(bid)
-            line = format_beer(beer) if isinstance(beer, dict) else None
-            return line or f"Error: Unexpected reply from Untappd. {ATTRIBUTION}"
-        except _RateLimited:
-            return RATE_LIMITED
-        except Exception as e:
-            return format_request_error(e, "Untappd")
+
+class TrendingCommand(UntappdClient):
+    """The beers with the most recent check-ins on Untappd: one call, no input."""
+
+    ALIASES = ("!trending",)
+    ALLOW_ARGS = False
+    HELP = "!trending"
+
+    def _trending(self):
+        line = self._cached("trending")
+        if line is None:
+            line = format_trending(self._get("/beer/trending", {}))
+            if line is None:
+                return UNEXPECTED_REPLY
+            self._store("trending", line)
+        return line
+
+    def execute(self, args=None):
+        return self._answer(self._trending)
