@@ -177,7 +177,7 @@ class CallBudget:
     none while paused. The key's 100 calls an hour are shared by every channel and all three
     commands, and the cache is keyed by the query, so without this one channel user typing new
     queries could spend the hour for everyone (security audit, 2026-12-09). A 429 or a reply saying
-    no calls remain pauses the calls for `pause` seconds instead of calling on against a spent key,
+    few calls remain pauses the calls for `pause` seconds instead of calling on against a spent key,
     which the terms say can get the key revoked. The reset time isn't sent, so a pause is a guess
     that the next call after it tests."""
 
@@ -216,6 +216,9 @@ def remaining_calls(headers):
 
 # One budget for the whole bot: the three commands are separate instances but share the key.
 BUDGET = CallBudget()
+# Our count starts from zero at every restart and doesn't see the key used anywhere else, so the
+# pause comes as soon as Untappd's own count gets this low, not only at zero.
+LOW_REMAINING = 10
 
 
 class UntappdClient(BaseCommand):
@@ -264,7 +267,7 @@ class UntappdClient(BaseCommand):
             allow_redirects=False,
         )
         remaining = remaining_calls(response.headers)
-        if response.status_code == 429 or (remaining is not None and remaining <= 0):
+        if response.status_code == 429 or (remaining is not None and remaining <= LOW_REMAINING):
             BUDGET.spent()
         if response.status_code == 429:
             raise _RateLimited

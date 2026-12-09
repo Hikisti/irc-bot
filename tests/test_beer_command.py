@@ -48,8 +48,15 @@ def beer_command(monkeypatch):
     return BeerCommand()
 
 
+def untappd_response(body, **kwargs):
+    """A fake reply with real headers: a mock's would claim one call left (int() of a mock is 1)."""
+    response = make_json_response(body, **kwargs)
+    response.headers = {}
+    return response
+
+
 def replies(*bodies):
-    return [make_json_response(body) if isinstance(body, (dict, list)) else body for body in bodies]
+    return [untappd_response(body) if isinstance(body, (dict, list)) else body for body in bodies]
 
 
 class TestFormatting:
@@ -137,12 +144,12 @@ class TestBeerCommand:
 
     def test_rate_limit_reply(self, beer_command):
         with patch.object(beer_command.session, "get",
-                          side_effect=replies(make_json_response({}, status_code=429, reason="Too Many Requests"))):
+                          side_effect=replies(untappd_response({}, status_code=429, reason="Too Many Requests"))):
             assert "hourly limit is used up" in beer_command.execute("kbs")
 
     def test_http_error_never_shows_the_key(self, beer_command):
         with patch.object(beer_command.session, "get",
-                          side_effect=replies(make_json_response({}, status_code=500, reason="Server Error"))):
+                          side_effect=replies(untappd_response({}, status_code=500, reason="Server Error"))):
             result = beer_command.execute("kbs")
         assert result == "Error: Untappd returned HTTP 500 Server Error."
 
@@ -273,11 +280,11 @@ class TestTrendingCommand:
         assert get.call_count == 2
 
     def test_rate_limit_and_errors(self, trending_command, monkeypatch):
-        with patch.object(trending_command.session, "get", side_effect=replies(make_json_response({}, status_code=429))):
+        with patch.object(trending_command.session, "get", side_effect=replies(untappd_response({}, status_code=429))):
             assert "hourly limit is used up" in trending_command.execute()
         monkeypatch.setattr(beer_module, "BUDGET", CallBudget())
         with patch.object(trending_command.session, "get",
-                          side_effect=replies(make_json_response({}, status_code=503, reason="Unavailable"))):
+                          side_effect=replies(untappd_response({}, status_code=503, reason="Unavailable"))):
             assert trending_command.execute() == "Error: Untappd returned HTTP 503 Unavailable."
 
     def test_missing_keys(self, monkeypatch):
@@ -364,7 +371,7 @@ class TestBreweryCommand:
             assert brewery_command.execute("sori") == "Error: Unexpected reply from Untappd. (via Untappd)"
 
     def test_rate_limit_and_missing_keys(self, brewery_command, monkeypatch):
-        with patch.object(brewery_command.session, "get", side_effect=replies(make_json_response({}, status_code=429))):
+        with patch.object(brewery_command.session, "get", side_effect=replies(untappd_response({}, status_code=429))):
             assert "hourly limit is used up" in brewery_command.execute("sori")
         monkeypatch.delenv("UNTAPPD_CLIENT_ID")
         with patch("beer_command.load_dotenv"):
@@ -446,7 +453,7 @@ class TestTheBudgetInTheCommands:
     def test_after_a_429_no_call_is_made_until_the_pause_is_over(self, beer_command, fresh_budget):
         clock = FakeClock()
         fresh_budget.clock = clock
-        limited = make_json_response({}, status_code=429, reason="Too Many Requests")
+        limited = untappd_response({}, status_code=429, reason="Too Many Requests")
         with patch.object(beer_command.session, "get", side_effect=replies(limited, search_reply(), info_reply())) as get:
             assert "hourly limit is used up" in beer_command.execute("kbs")
             assert "hourly limit is used up" in beer_command.execute("other")
@@ -455,15 +462,22 @@ class TestTheBudgetInTheCommands:
             assert beer_command.execute("kbs") == EXPECTED
         assert get.call_count == 3
 
-    def test_a_reply_with_no_calls_left_is_shown_then_calls_pause(self, beer_command, fresh_budget):
+    @pytest.mark.parametrize("last", ["10", "0"])
+    def test_a_reply_with_few_calls_left_is_shown_then_calls_pause(self, beer_command, fresh_budget, last):
         clock = FakeClock()
         fresh_budget.clock = clock
-        search = with_headers(make_json_response(search_reply()), X_Ratelimit_Remaining="1")
-        info = with_headers(make_json_response(info_reply()), X_Ratelimit_Remaining="0")
+        search = with_headers(untappd_response(search_reply()), X_Ratelimit_Remaining="11")
+        info = with_headers(untappd_response(info_reply()), X_Ratelimit_Remaining=last)
         with patch.object(beer_command.session, "get", side_effect=[search, info]) as get:
             assert beer_command.execute("kbs") == EXPECTED
             assert "hourly limit is used up" in beer_command.execute("guinness")
         assert get.call_count == 2
+
+    def test_a_search_with_few_calls_left_pauses_before_the_info_call(self, beer_command):
+        search = with_headers(untappd_response(search_reply()), X_Ratelimit_Remaining="10")
+        with patch.object(beer_command.session, "get", side_effect=[search]) as get:
+            assert "hourly limit is used up" in beer_command.execute("kbs")
+        assert get.call_count == 1
 
     def test_a_cached_answer_needs_no_budget(self, beer_command, fresh_budget):
         with patch.object(beer_command.session, "get", side_effect=replies(search_reply(), info_reply())):
@@ -524,13 +538,13 @@ class TestNoRedirects:
 
     @pytest.mark.parametrize("status", [301, 302, 307, 308])
     def test_a_redirect_is_an_unexpected_reply(self, beer_command, status):
-        moved = make_json_response({}, status_code=status, reason="Moved")
+        moved = untappd_response({}, status_code=status, reason="Moved")
         with patch.object(beer_command.session, "get", side_effect=[moved]) as get:
             assert beer_command.execute("kbs") == "Error: Unexpected reply from Untappd. (via Untappd)"
         assert get.call_count == 1
 
     def test_trending_refuses_a_redirect_too(self, trending_command):
-        with patch.object(trending_command.session, "get", side_effect=[make_json_response({}, status_code=302)]) as get:
+        with patch.object(trending_command.session, "get", side_effect=[untappd_response({}, status_code=302)]) as get:
             assert trending_command.execute() == "Error: Unexpected reply from Untappd. (via Untappd)"
         assert get.call_args.kwargs["allow_redirects"] is False
 
