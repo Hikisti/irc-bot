@@ -34,30 +34,42 @@ def format_count(count):
     return str(count)
 
 
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _text(value):
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _score(rating, checkins):
+    """ "4.37/5 from 382k check-ins", "4.37/5" without check-ins, or "no rating yet"."""
+    if not isinstance(rating, (int, float)) or isinstance(rating, bool) or rating <= 0:
+        return "no rating yet"
+    score = f"{rating:.2f}/5"
+    if _is_int(checkins) and checkins > 0:
+        score += f" from {format_count(checkins)} check-ins"
+    return score
+
+
+def _titled(name, details):
+    details = [detail for detail in details if _text(detail)]
+    return f"{name} ({', '.join(details)})" if details else name
+
+
 def format_beer(beer):
     """The reply line for a beer-info `response.beer`, read defensively: a missing or odd field is left
     out of the line, never an error. None when there is no name or id to show."""
-    name = beer.get("beer_name")
+    name = _text(beer.get("beer_name"))
     bid = beer.get("bid")
-    if not isinstance(name, str) or not name.strip() or isinstance(bid, bool) or not isinstance(bid, int):
+    if not name or not _is_int(bid):
         return None
 
     brewery = beer.get("brewery")
     brewery_name = brewery.get("brewery_name") if isinstance(brewery, dict) else None
-    details = [value for value in (beer.get("beer_style"), format_abv(beer.get("beer_abv")), brewery_name)
-               if isinstance(value, str) and value.strip()]
-    title = f"{name} ({', '.join(details)})" if details else name
-
-    rating = beer.get("rating_score")
+    title = _titled(name, (beer.get("beer_style"), format_abv(beer.get("beer_abv")), brewery_name))
     stats = beer.get("stats")
-    checkins = stats.get("total_count") if isinstance(stats, dict) else None
-    has_checkins = isinstance(checkins, int) and not isinstance(checkins, bool) and checkins > 0
-    if isinstance(rating, (int, float)) and not isinstance(rating, bool) and rating > 0:
-        score = f"{rating:.2f}/5"
-        if has_checkins:
-            score += f" from {format_count(checkins)} check-ins"
-    else:
-        score = "no rating yet"
+    score = _score(beer.get("rating_score"), stats.get("total_count") if isinstance(stats, dict) else None)
 
     # The site redirects /b/<anything>/<bid> to the beer's own page, so a slug that isn't plain
     # letters, digits and dashes is swapped for a placeholder rather than put in a link.
@@ -66,6 +78,25 @@ def format_beer(beer):
         slug = "beer"
     link = f"https://untappd.com/b/{slug}/{bid}"
     return f"{title} - {score} - {link} {ATTRIBUTION}"
+
+
+def format_brewery(brewery):
+    """The reply line for a brewery-info `response.brewery`, read like format_beer(). Its `beer_count`
+    is left out: the live reply had 0 for a brewery with hundreds of beers (2026-12-09)."""
+    name = _text(brewery.get("brewery_name"))
+    brewery_id = brewery.get("brewery_id")
+    if not name or not _is_int(brewery_id):
+        return None
+
+    location = brewery.get("location")
+    city = location.get("brewery_city") if isinstance(location, dict) else None
+    title = _titled(name, (brewery.get("brewery_type"), city, brewery.get("country_name")))
+    rating = brewery.get("rating")
+    stats = brewery.get("stats")
+    score = _score(rating.get("rating_score") if isinstance(rating, dict) else None,
+                   stats.get("total_count") if isinstance(stats, dict) else None)
+    # The site redirects /brewery/<id> to the brewery's own page (checked 2026-12-09).
+    return f"{title} - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}"
 
 
 def format_trending(reply, limit=5, max_chars=400):
@@ -123,6 +154,7 @@ class UntappdClient(BaseCommand):
     # The terms require an app-specific User-Agent and forbid "Untappd" in the app's name.
     USER_AGENT = "KukistiBot-Beer/1.0"
     CACHE_SECONDS = 600
+    MAX_QUERY_CHARS = 100
 
     def __init__(self):
         load_dotenv()
@@ -154,6 +186,43 @@ class UntappdClient(BaseCommand):
         data = response.json()
         return data.get("response") if isinstance(data, dict) else None
 
+    def _top_hit_id(self, path, query, list_key, item_key, id_key):
+        """The id of the search's top hit, or None for no hit. Cached by the normalized query."""
+        key = (path, query.casefold())
+        cached = self._cached(key)
+        if cached is not None:
+            return cached or None
+        reply = self._get(path, {"q": query, "limit": 1})
+        found = None
+        try:
+            found = reply[list_key]["items"][0][item_key][id_key]
+        except (KeyError, IndexError, TypeError):
+            pass
+        if not _is_int(found):
+            found = None
+        self._store(key, found or 0)
+        return found
+
+    def _info(self, path, reply_key):
+        """`response.<reply_key>` of an info call, or None. Only a dict is cached."""
+        cached = self._cached(path)
+        if cached is not None:
+            return cached
+        reply = self._get(path, {"compact": "true"})
+        info = reply.get(reply_key) if isinstance(reply, dict) else None
+        if isinstance(info, dict):
+            self._store(path, info)
+        return info
+
+    def _lookup(self, query, what, search_path, list_key, item_key, id_key, info_path, formatter):
+        """A search, then the info call for its top hit, as one reply line."""
+        found = self._top_hit_id(search_path, query, list_key, item_key, id_key)
+        if found is None:
+            return f"No {what} found for '{query}'. {ATTRIBUTION}"
+        info = self._info(f"{info_path}/{found}", item_key)
+        line = formatter(info) if isinstance(info, dict) else None
+        return line or UNEXPECTED_REPLY
+
     def _answer(self, lookup):
         """`lookup()`'s reply, or the error line for a missing key, the rate limit or a failed call."""
         if not self.client_id or not self.client_secret:
@@ -172,50 +241,30 @@ class BeerCommand(UntappdClient):
 
     ALIASES = ("!beer",)
     HELP = "!beer <name>"
-    MAX_QUERY_CHARS = 100
-
-    def _search(self, query):
-        """The top hit's bid, or None for no hit. Cached by the normalized query."""
-        key = ("search", query.casefold())
-        cached = self._cached(key)
-        if cached is not None:
-            return cached or None
-        reply = self._get("/search/beer", {"q": query, "limit": 1})
-        bid = None
-        try:
-            bid = reply["beers"]["items"][0]["beer"]["bid"]
-        except (KeyError, IndexError, TypeError):
-            pass
-        if isinstance(bid, bool) or not isinstance(bid, int):
-            bid = None
-        self._store(key, bid or 0)
-        return bid
-
-    def _beer_info(self, bid):
-        key = ("info", bid)
-        cached = self._cached(key)
-        if cached is not None:
-            return cached
-        reply = self._get(f"/beer/info/{bid}", {"compact": "true"})
-        beer = reply.get("beer") if isinstance(reply, dict) else None
-        if isinstance(beer, dict):
-            self._store(key, beer)
-        return beer
-
-    def _lookup(self, query):
-        bid = self._search(query)
-        if bid is None:
-            return f"No beer found for '{query}'. {ATTRIBUTION}"
-        beer = self._beer_info(bid)
-        line = format_beer(beer) if isinstance(beer, dict) else None
-        return line or UNEXPECTED_REPLY
 
     def execute(self, args):
         query = " ".join((args or "").split())
         if not query:
             return "Usage: !beer <name>, best as brewery and beer (e.g., !beer founders kbs)"
         query = query[:self.MAX_QUERY_CHARS]
-        return self._answer(lambda: self._lookup(query))
+        return self._answer(lambda: self._lookup(query, "beer", "/search/beer", "beers", "beer", "bid",
+                                                 "/beer/info", format_beer))
+
+
+class BreweryCommand(UntappdClient):
+    """Looks up a brewery's type, place, rating and check-ins on Untappd: a search, then brewery info
+    for the top hit, because a search hit carries no rating (probed 2026-12-09)."""
+
+    ALIASES = ("!brewery",)
+    HELP = "!brewery <name>"
+
+    def execute(self, args):
+        query = " ".join((args or "").split())
+        if not query:
+            return "Usage: !brewery <name> (e.g., !brewery sori brewing)"
+        query = query[:self.MAX_QUERY_CHARS]
+        return self._answer(lambda: self._lookup(query, "brewery", "/search/brewery", "brewery", "brewery",
+                                                 "brewery_id", "/brewery/info", format_brewery))
 
 
 class TrendingCommand(UntappdClient):

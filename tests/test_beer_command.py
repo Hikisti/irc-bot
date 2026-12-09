@@ -3,7 +3,8 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from beer_command import BeerCommand, TrendingCommand, format_abv, format_beer, format_count, format_trending
+from beer_command import (BeerCommand, BreweryCommand, TrendingCommand, format_abv, format_beer, format_brewery,
+                          format_count, format_trending)
 from tests.conftest import make_json_response
 
 
@@ -265,3 +266,87 @@ class TestTrendingCommand:
         monkeypatch.delenv("UNTAPPD_CLIENT_SECRET", raising=False)
         with patch("beer_command.load_dotenv"):
             assert "UNTAPPD_CLIENT_ID" in TrendingCommand().execute()
+
+
+def brewery_search_reply(brewery_id=58973):
+    return {"response": {"found": 1, "brewery": {"count": 1, "items": [
+        {"brewery": {"brewery_id": brewery_id, "brewery_name": "Sori Brewing", "beer_count": 0}}]}}}
+
+
+def brewery_info_reply(**overrides):
+    brewery = {
+        "brewery_id": 58973,
+        "brewery_name": "Sori Brewing",
+        "brewery_type": "Micro Brewery",
+        "country_name": "Estonia",
+        "beer_count": 0,
+        "location": {"brewery_city": "Tallinn", "brewery_state": "Harju maakond"},
+        "rating": {"count": 398268, "rating_score": 3.763},
+        "stats": {"total_count": 453375, "monthly_count": 80},
+    }
+    brewery.update(overrides)
+    return {"response": {"brewery": brewery}}
+
+
+BREWERY_LINE = ("Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins - "
+                "https://untappd.com/brewery/58973 (via Untappd)")
+
+
+@pytest.fixture
+def brewery_command(monkeypatch):
+    monkeypatch.setenv("UNTAPPD_CLIENT_ID", "test-id")
+    monkeypatch.setenv("UNTAPPD_CLIENT_SECRET", "test-secret")
+    return BreweryCommand()
+
+
+class TestFormatBrewery:
+    def test_full_line_without_the_unreliable_beer_count(self):
+        assert format_brewery(brewery_info_reply()["response"]["brewery"]) == BREWERY_LINE
+
+    def test_missing_fields_are_left_out(self):
+        line = format_brewery({"brewery_id": 1, "brewery_name": "Tiny", "location": None, "rating": [],
+                               "stats": None, "country_name": 5})
+        assert line == "Tiny - no rating yet - https://untappd.com/brewery/1 (via Untappd)"
+
+    @pytest.mark.parametrize("brewery", [{}, {"brewery_name": "X"}, {"brewery_id": 1},
+                                         {"brewery_id": "1", "brewery_name": "X"}, {"brewery_id": 1, "brewery_name": ""}])
+    def test_no_name_or_id_gives_none(self, brewery):
+        assert format_brewery(brewery) is None
+
+
+class TestBreweryCommand:
+    def test_no_args_returns_usage(self, brewery_command):
+        assert brewery_command.execute("").startswith("Usage: !brewery <name>")
+
+    def test_search_then_brewery_info(self, brewery_command):
+        with patch.object(brewery_command.session, "get",
+                          side_effect=replies(brewery_search_reply(), brewery_info_reply())) as get:
+            assert brewery_command.execute("sori  brewing") == BREWERY_LINE
+            assert brewery_command.execute("SORI BREWING") == BREWERY_LINE
+        search, info = get.call_args_list
+        assert search.args[0] == "https://api.untappd.com/v4/search/brewery"
+        assert search.kwargs["params"]["q"] == "sori brewing"
+        assert info.args[0] == "https://api.untappd.com/v4/brewery/info/58973"
+        assert info.kwargs["params"]["compact"] == "true"
+
+    def test_no_hit(self, brewery_command):
+        empty = {"response": {"found": 0, "brewery": {"count": 0, "items": []}}}
+        with patch.object(brewery_command.session, "get", side_effect=replies(empty)):
+            assert brewery_command.execute("zzzq") == "No brewery found for 'zzzq'. (via Untappd)"
+
+    @pytest.mark.parametrize("body", [{}, {"response": {"brewery": []}}, brewery_search_reply(brewery_id="58973")])
+    def test_odd_search_reply_is_no_hit(self, brewery_command, body):
+        with patch.object(brewery_command.session, "get", side_effect=replies(body)):
+            assert brewery_command.execute("sori").startswith("No brewery found")
+
+    def test_odd_info_reply_is_an_error_line(self, brewery_command):
+        with patch.object(brewery_command.session, "get",
+                          side_effect=replies(brewery_search_reply(), {"response": {"brewery": None}})):
+            assert brewery_command.execute("sori") == "Error: Unexpected reply from Untappd. (via Untappd)"
+
+    def test_rate_limit_and_missing_keys(self, brewery_command, monkeypatch):
+        with patch.object(brewery_command.session, "get", side_effect=replies(make_json_response({}, status_code=429))):
+            assert "hourly limit is used up" in brewery_command.execute("sori")
+        monkeypatch.delenv("UNTAPPD_CLIENT_ID")
+        with patch("beer_command.load_dotenv"):
+            assert "UNTAPPD_CLIENT_ID" in BreweryCommand().execute("sori")
