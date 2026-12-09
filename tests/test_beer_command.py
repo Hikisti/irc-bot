@@ -4,7 +4,7 @@ import pytest
 import requests
 
 import beer_command as beer_module
-from beer_command import (CallBudget, remaining_calls, BeerCommand, BreweryCommand, TrendingCommand, format_abv, format_beer, format_brewery,
+from beer_command import (MAX_LINE_BYTES, CallBudget, cut_to_bytes, remaining_calls, BeerCommand, BreweryCommand, TrendingCommand, format_abv, format_beer, format_brewery,
                           format_count, format_trending)
 from tests.conftest import make_json_response
 
@@ -239,9 +239,17 @@ class TestFormatTrending:
         assert len(line) <= 400
         assert line.count("N" * 150) == 2
 
-    def test_one_overlong_entry_is_still_shown(self):
-        reply = trending_reply(micro=[trending_item(1, "N" * 500)])["response"]
-        assert "N" * 500 in format_trending(reply)
+    def test_one_overlong_entry_is_cut_but_keeps_its_count(self):
+        reply = trending_reply(micro=[trending_item(4321, "N" * 500)])["response"]
+        line = format_trending(reply)
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.endswith("... 4321 check-ins lately (via Untappd)")
+
+    def test_the_cap_counts_bytes_not_characters(self):
+        reply = trending_reply(micro=[trending_item(100 - i, "Ä" * 100) for i in range(5)])["response"]
+        line = format_trending(reply)
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.count("Ä" * 100) == 1
 
 
 class TestTrendingCommand:
@@ -477,3 +485,32 @@ class TestTheLineNeverStartsWithCatalogueText:
     def test_a_brewery_named_like_a_tracker_line(self):
         line = format_brewery({**brewery_info_reply()["response"]["brewery"], "brewery_name": "GOAL: Tappara 1-0"})
         assert line.startswith("Brewery: GOAL: Tappara 1-0 (")
+
+
+class TestTheLineFitsInOneIrcLine:
+    @pytest.mark.parametrize("text, max_bytes, expected", [("short", 10, "short"), ("abcdefghij", 10, "abcdefghij"),
+                                                           ("abcdefghijk", 10, "abcdefg..."), ("ääääää", 8, "ää..."),
+                                                           ("ab   cdefgh", 8, "ab...")])
+    def test_cut_to_bytes(self, text, max_bytes, expected):
+        assert cut_to_bytes(text, max_bytes) == expected
+        assert len(cut_to_bytes(text, max_bytes).encode("utf-8")) <= max_bytes
+
+    def test_a_long_beer_name_is_cut_and_the_tail_kept(self):
+        line = format_beer({**info_reply()["response"]["beer"], "beer_name": "Pastry Ä" * 80})
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.startswith("Beer: Pastry Ä")
+        assert line.endswith("... - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/3839 (via Untappd)")
+
+    def test_a_long_brewery_name_is_cut_and_the_tail_kept(self):
+        line = format_brewery({**brewery_info_reply()["response"]["brewery"], "brewery_name": "Ö" * 300})
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.endswith("... - 3.76/5 from 453k check-ins - https://untappd.com/brewery/58973 (via Untappd)")
+
+    def test_a_long_slug_becomes_the_placeholder(self):
+        line = format_beer({**info_reply()["response"]["beer"], "beer_slug": "a" * 101})
+        assert "https://untappd.com/b/beer/3839 " in line
+        line = format_beer({**info_reply()["response"]["beer"], "beer_slug": "a" * 100})
+        assert f"https://untappd.com/b/{'a' * 100}/3839 " in line
+
+    def test_a_normal_line_is_unchanged(self):
+        assert format_beer(info_reply()["response"]["beer"]) == EXPECTED

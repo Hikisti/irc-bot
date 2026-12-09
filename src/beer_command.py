@@ -12,6 +12,10 @@ from request_errors import format_request_error
 ATTRIBUTION = "(via Untappd)"
 RATE_LIMITED = f"Error: the beer lookup's hourly limit is used up, try again later. {ATTRIBUTION}"
 UNEXPECTED_REPLY = f"Error: Unexpected reply from Untappd. {ATTRIBUTION}"
+# Well under IRC's 512-byte line limit, which the server's own framing also eats into; the same
+# limit as the scoreboards'. Past it the server would cut the tail: the link and the attribution.
+MAX_LINE_BYTES = 380
+MAX_SLUG_CHARS = 100
 
 
 class _RateLimited(Exception):
@@ -53,6 +57,21 @@ def _score(rating, checkins):
     return score
 
 
+def cut_to_bytes(text, max_bytes):
+    """`text` as it is when it fits in `max_bytes` of UTF-8, else cut on a character boundary and
+    ended with "..."."""
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text
+    return raw[:max(max_bytes - 3, 0)].decode("utf-8", errors="ignore").rstrip() + "..."
+
+
+def _line(head, tail):
+    """`head` + `tail` within MAX_LINE_BYTES, by cutting `head` (the label and the catalogue text):
+    the tail (score, link, attribution) is always whole."""
+    return cut_to_bytes(head, MAX_LINE_BYTES - len(tail.encode("utf-8"))) + tail
+
+
 def _titled(name, details):
     details = [detail for detail in details if _text(detail)]
     return f"{name} ({', '.join(details)})" if details else name
@@ -77,16 +96,15 @@ def format_beer(beer):
     # The site redirects /b/<anything>/<bid> to the beer's own page, so a slug that isn't plain
     # letters, digits and dashes is swapped for a placeholder rather than put in a link.
     slug = beer.get("beer_slug")
-    if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9-]+", slug):
+    if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9-]+", slug) or len(slug) > MAX_SLUG_CHARS:
         slug = "beer"
     link = f"https://untappd.com/b/{slug}/{bid}"
-    return f"Beer: {title} - {score} - {link} {ATTRIBUTION}"
+    return _line(f"Beer: {title}", f" - {score} - {link} {ATTRIBUTION}")
 
 
 def format_brewery(brewery):
     """The reply line for a brewery-info `response.brewery`, read like format_beer() and labelled the same
-    way. Its `beer_count`
-    is left out: the live reply had 0 for a brewery with hundreds of beers (2026-12-09)."""
+    way. Its `beer_count` is left out: the live reply had 0 for a brewery with hundreds of beers (2026-12-09)."""
     name = _text(brewery.get("brewery_name"))
     brewery_id = brewery.get("brewery_id")
     if not name or not _is_int(brewery_id):
@@ -100,13 +118,14 @@ def format_brewery(brewery):
     score = _score(rating.get("rating_score") if isinstance(rating, dict) else None,
                    stats.get("total_count") if isinstance(stats, dict) else None)
     # The site redirects /brewery/<id> to the brewery's own page (checked 2026-12-09).
-    return f"Brewery: {title} - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}"
+    return _line(f"Brewery: {title}", f" - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}")
 
 
-def format_trending(reply, limit=5, max_chars=400):
+def format_trending(reply, limit=5, max_bytes=MAX_LINE_BYTES):
     """The reply line for a `/beer/trending` reply: both of its lists (`macro`, `micro`; Untappd's
     "macro" holds craft beers too) merged, most check-ins first, as many of the top `limit` as fit in
-    `max_chars`. An entry without a name or count is skipped. None when nothing is left."""
+    `max_bytes`; a first entry too long on its own has its name cut, never its count. An entry without
+    a name or count is skipped. None when nothing is left."""
     entries = []
     seen = set()
     for group in ("macro", "micro"):
@@ -130,13 +149,16 @@ def format_trending(reply, limit=5, max_chars=400):
                 continue
             seen.add(identity)
             label = f"{name} ({brewery_name})" if isinstance(brewery_name, str) and brewery_name.strip() else name
-            entries.append((count, f"{label} {count}"))
+            entries.append((count, label))
     entries.sort(key=lambda entry: entry[0], reverse=True)
 
     shown = []
-    for _, text in entries[:limit]:
-        candidate = shown + [text]
-        if shown and len(_trending_line(candidate)) > max_chars:
+    for count, label in entries[:limit]:
+        candidate = shown + [f"{label} {count}"]
+        if len(_trending_line(candidate).encode("utf-8")) > max_bytes:
+            if not shown:
+                room = max_bytes - len(_trending_line([f" {count}"]).encode("utf-8"))
+                shown = [f"{cut_to_bytes(label, room)} {count}"]
             break
         shown = candidate
     return _trending_line(shown) if shown else None
