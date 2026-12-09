@@ -1,7 +1,7 @@
 # irc-bot
 
 A simple IRC bot (KukistiBot) with a handful of chat commands: weather, stock, crypto,
-electricity price, local time, F1 schedule, driving distance, IMDb lookups, `!bjorck`, and live Liiga (ice
+electricity price, local time, F1 schedule, driving distance, IMDb and beer lookups, `!bjorck`, and live Liiga (ice
 hockey), NHL, and Superpesis (pesäpallo) score tracking. It also auto-fetches and posts page titles
 for links shared in channel.
 
@@ -29,6 +29,8 @@ WEATHER_API_KEY=your_weatherapi_com_key
 TIME_API_KEY=your_ipgeolocation_io_key
 ORS_API_KEY=your_openrouteservice_org_key
 OMDB_API_KEY=your_omdbapi_com_key
+UNTAPPD_CLIENT_ID=your_untappd_client_id
+UNTAPPD_CLIENT_SECRET=your_untappd_client_secret
 ```
 
 - `WEATHER_API_KEY` — from [weatherapi.com](https://www.weatherapi.com/), needed for `!weather`;
@@ -42,6 +44,9 @@ OMDB_API_KEY=your_omdbapi_com_key
   requests/day, no credit card required), needed for `!imdb`; if unset, `!imdb` replies with an
   error but the rest of the bot still starts and works fine. OMDb's free tier is licensed
   CC BY-NC 4.0 (non-commercial use only).
+- `UNTAPPD_CLIENT_ID` and `UNTAPPD_CLIENT_SECRET` — an Untappd API app's key, needed for `!beer`;
+  if unset, `!beer` replies with an error but the rest of the bot still starts and works fine. The
+  key is personal under Untappd's API terms: never share it.
 
 None of these keys are required for the bot to start — each missing key only disables the one
 command that needs it.
@@ -74,6 +79,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 | Liiga live tracker | `!liiga` | `start`, `stop`, `next`, `next <team> [count]`, `now`, or `results` | `!liiga now` |
 | Distance | `!distance` | `city1,city2` (or two single-word cities) | `!distance Kokkola,Vimpeli` |
 | IMDb | `!imdb` | movie/show title, optionally with `series`/`movie` first and/or a year last; or an IMDb ID/link | `!imdb terminator 2`, `!imdb series flipper 1995` |
+| Beer | `!beer` | beer name, best as brewery and beer | `!beer founders kbs` |
 | NHL live tracker | `!nhl` | `start`, `stop`, `next`, `next <team> [count]`, `now`, or `results` | `!nhl now` |
 | Superpesis live tracker | `!superpesis` | `start`, `stop`, or `next` | `!superpesis start` |
 | Ykköspesis live tracker | `!ykkospesis` | `start`, `stop`, or `next` | `!ykkospesis start` |
@@ -208,6 +214,14 @@ IMDb ID for those. Titles are matched against the name OMDb lists, which for som
 one: the 1955 *Tuntematon sotilas* is found as `!imdb the unknown soldier 1955` (or by its ID,
 `!imdb tt0048752`), not by its Finnish name, so a film that is "not found" under its local title may
 only turn up under its English title or by its IMDb ID or link.
+
+`!beer` searches Untappd for a beer and replies with the top hit's style, ABV, brewery, rating and
+check-in count and its Untappd link, e.g. `KBS (Stout - Imperial / Double Coffee, 12%, Founders Brewing
+Co.) - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/9681 (via Untappd)`.
+The search ranks by check-ins, so naming the brewery and the beer finds the right one. Data provided
+by Untappd; the bot is not affiliated with it. A lookup takes two of the key's 100 calls an hour,
+so a beer asked again within 10 minutes is answered from memory, and when the hour's calls are used
+up the reply says so.
 
 `!nhl start` polls today's NHL games every 30s in the channel it was started in (same lifecycle,
 early-start guard, and already-finished guard as `!liiga start`), announcing goals and final scores
