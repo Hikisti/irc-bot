@@ -37,7 +37,7 @@ def info_reply(**overrides):
     return {"meta": {"code": 200}, "response": {"beer": beer}}
 
 
-EXPECTED = ("KBS (Stout - Imperial / Double, 12%, Founders Brewing Co.) - 4.37/5 from 382k check-ins - "
+EXPECTED = ("Beer: KBS (Stout - Imperial / Double, 12%, Founders Brewing Co.) - 4.37/5 from 382k check-ins - "
             "https://untappd.com/b/founders-brewing-co-kbs/3839 (via Untappd)")
 
 
@@ -69,7 +69,7 @@ class TestFormatting:
     def test_missing_fields_are_left_out_not_an_error(self):
         line = format_beer({"bid": 5, "beer_name": "Mystery", "beer_abv": None, "brewery": None,
                             "stats": "?", "rating_score": None})
-        assert line == "Mystery - no rating yet - https://untappd.com/b/beer/5 (via Untappd)"
+        assert line == "Beer: Mystery - no rating yet - https://untappd.com/b/beer/5 (via Untappd)"
 
     def test_unrated_beer_says_so(self):
         line = format_beer({**info_reply()["response"]["beer"], "rating_score": 0})
@@ -299,7 +299,7 @@ def brewery_info_reply(**overrides):
     return {"response": {"brewery": brewery}}
 
 
-BREWERY_LINE = ("Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins - "
+BREWERY_LINE = ("Brewery: Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins - "
                 "https://untappd.com/brewery/58973 (via Untappd)")
 
 
@@ -317,7 +317,7 @@ class TestFormatBrewery:
     def test_missing_fields_are_left_out(self):
         line = format_brewery({"brewery_id": 1, "brewery_name": "Tiny", "location": None, "rating": [],
                                "stats": None, "country_name": 5})
-        assert line == "Tiny - no rating yet - https://untappd.com/brewery/1 (via Untappd)"
+        assert line == "Brewery: Tiny - no rating yet - https://untappd.com/brewery/1 (via Untappd)"
 
     @pytest.mark.parametrize("brewery", [{}, {"brewery_name": "X"}, {"brewery_id": 1},
                                          {"brewery_id": "1", "brewery_name": "X"}, {"brewery_id": 1, "brewery_name": ""}])
@@ -464,3 +464,16 @@ class TestTheBudgetInTheCommands:
         with patch.object(beer_command.session, "get") as get:
             assert beer_command.execute("kbs") == EXPECTED
         get.assert_not_called()
+
+
+class TestTheLineNeverStartsWithCatalogueText:
+    """Anyone can add to Untappd's catalogue, so a name must never lead the line (it could pass for a
+    tracker line such as FINAL:)."""
+
+    def test_a_beer_named_like_a_tracker_line(self):
+        line = format_beer({**info_reply()["response"]["beer"], "beer_name": "FINAL: Kärpät 3-2 Tappara"})
+        assert line.startswith("Beer: FINAL: Kärpät 3-2 Tappara (")
+
+    def test_a_brewery_named_like_a_tracker_line(self):
+        line = format_brewery({**brewery_info_reply()["response"]["brewery"], "brewery_name": "GOAL: Tappara 1-0"})
+        assert line.startswith("Brewery: GOAL: Tappara 1-0 (")

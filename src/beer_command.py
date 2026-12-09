@@ -60,7 +60,9 @@ def _titled(name, details):
 
 def format_beer(beer):
     """The reply line for a beer-info `response.beer`, read defensively: a missing or odd field is left
-    out of the line, never an error. None when there is no name or id to show."""
+    out of the line, never an error. None when there is no name or id to show. The line starts with a
+    fixed label, never with the name: anyone can add a beer to Untappd's catalogue, and a name such as
+    "FINAL: X 3-2 Y" first in the line would pass for a tracker line (security audit, 2026-12-09)."""
     name = _text(beer.get("beer_name"))
     bid = beer.get("bid")
     if not name or not _is_int(bid):
@@ -78,11 +80,12 @@ def format_beer(beer):
     if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9-]+", slug):
         slug = "beer"
     link = f"https://untappd.com/b/{slug}/{bid}"
-    return f"{title} - {score} - {link} {ATTRIBUTION}"
+    return f"Beer: {title} - {score} - {link} {ATTRIBUTION}"
 
 
 def format_brewery(brewery):
-    """The reply line for a brewery-info `response.brewery`, read like format_beer(). Its `beer_count`
+    """The reply line for a brewery-info `response.brewery`, read like format_beer() and labelled the same
+    way. Its `beer_count`
     is left out: the live reply had 0 for a brewery with hundreds of beers (2026-12-09)."""
     name = _text(brewery.get("brewery_name"))
     brewery_id = brewery.get("brewery_id")
@@ -97,7 +100,7 @@ def format_brewery(brewery):
     score = _score(rating.get("rating_score") if isinstance(rating, dict) else None,
                    stats.get("total_count") if isinstance(stats, dict) else None)
     # The site redirects /brewery/<id> to the brewery's own page (checked 2026-12-09).
-    return f"{title} - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}"
+    return f"Brewery: {title} - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}"
 
 
 def format_trending(reply, limit=5, max_chars=400):

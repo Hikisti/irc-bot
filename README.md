@@ -218,7 +218,7 @@ one: the 1955 *Tuntematon sotilas* is found as `!imdb the unknown soldier 1955` 
 only turn up under its English title or by its IMDb ID or link.
 
 `!beer` searches Untappd for a beer and replies with the top hit's style, ABV, brewery, rating and
-check-in count and its Untappd link, e.g. `KBS (Stout - Imperial / Double Coffee, 12%, Founders Brewing
+check-in count and its Untappd link, e.g. `Beer: KBS (Stout - Imperial / Double Coffee, 12%, Founders Brewing
 Co.) - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/9681 (via Untappd)`.
 The search ranks by check-ins, so naming the brewery and the beer finds the right one. Data provided
 by Untappd; the bot is not affiliated with it. A lookup takes two of the key's 100 calls an hour,
@@ -227,7 +227,7 @@ of 90 calls an hour, so no one can spend the key past its limit; when it is used
 the key has no calls left, the reply says so and the bot makes no call for 10 minutes.
 
 `!brewery` does the same for a brewery: its type, city and country, rating, check-in count and
-Untappd link, e.g. `Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins -
+Untappd link, e.g. `Brewery: Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins -
 https://untappd.com/brewery/58973 (via Untappd)`. It also takes two calls and is kept for 10 minutes.
 
 `!trending` lists the five beers with the most recent check-ins on Untappd, from both of its trending
