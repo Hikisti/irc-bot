@@ -1,6 +1,7 @@
 import os
 import re
 import time
+from collections import deque
 
 from dotenv import load_dotenv
 
@@ -142,12 +143,59 @@ def _trending_line(entries):
     return f"Trending: {', '.join(entries)} check-ins lately {ATTRIBUTION}"
 
 
+class CallBudget:
+    """How many Untappd calls the bot may still make: at most `max_calls` in any `window` seconds, and
+    none while paused. The key's 100 calls an hour are shared by every channel and all three
+    commands, and the cache is keyed by the query, so without this one channel user typing new
+    queries could spend the hour for everyone (security audit, 2026-12-09). A 429 or a reply saying
+    no calls remain pauses the calls for `pause` seconds instead of calling on against a spent key,
+    which the terms say can get the key revoked. The reset time isn't sent, so a pause is a guess
+    that the next call after it tests."""
+
+    def __init__(self, max_calls=90, window=3600, pause=600, clock=time.monotonic):
+        self.max_calls = max_calls
+        self.window = window
+        self.pause = pause
+        self.clock = clock
+        self._calls = deque()
+        self._paused_until = None
+
+    def take(self):
+        """True, and the call is counted, when a call may be made now."""
+        now = self.clock()
+        if self._paused_until is not None and now < self._paused_until:
+            return False
+        while self._calls and now - self._calls[0] >= self.window:
+            self._calls.popleft()
+        if len(self._calls) >= self.max_calls:
+            return False
+        self._calls.append(now)
+        return True
+
+    def spent(self):
+        """Untappd said the key has no calls left: stop calling for a while."""
+        self._paused_until = self.clock() + self.pause
+
+
+def remaining_calls(headers):
+    """X-Ratelimit-Remaining as an int, or None when it is missing or not a number."""
+    try:
+        return int(headers.get("X-Ratelimit-Remaining"))
+    except (TypeError, ValueError):
+        return None
+
+
+# One budget for the whole bot: the three commands are separate instances but share the key.
+BUDGET = CallBudget()
+
+
 class UntappdClient(BaseCommand):
     """What the Untappd commands share: the key, the calls, a short in-memory cache and the rate limit.
 
     The key is personal under the API terms and travels in the query string, so nothing here prints
-    or returns a request URL. The key allows 100 calls an hour for the whole bot, so replies are kept
-    in memory for a few minutes; the terms allow no cache older than 24 hours and nothing on disk.
+    or returns a request URL. The key allows 100 calls an hour for the whole bot, so every call goes
+    through BUDGET and replies are kept in memory for a few minutes; the terms allow no cache older
+    than 24 hours and nothing on disk.
     """
 
     BASE_URL = "https://api.untappd.com/v4"
@@ -175,11 +223,16 @@ class UntappdClient(BaseCommand):
         self._cache[key] = (now, value)
 
     def _get(self, path, params):
+        if not BUDGET.take():
+            raise _RateLimited
         response = self.session.get(
             f"{self.BASE_URL}{path}",
             params={**params, "client_id": self.client_id, "client_secret": self.client_secret},
             timeout=DEFAULT_TIMEOUT_SECONDS,
         )
+        remaining = remaining_calls(response.headers)
+        if response.status_code == 429 or (remaining is not None and remaining <= 0):
+            BUDGET.spent()
         if response.status_code == 429:
             raise _RateLimited
         response.raise_for_status()

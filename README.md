@@ -222,8 +222,9 @@ check-in count and its Untappd link, e.g. `KBS (Stout - Imperial / Double Coffee
 Co.) - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/9681 (via Untappd)`.
 The search ranks by check-ins, so naming the brewery and the beer finds the right one. Data provided
 by Untappd; the bot is not affiliated with it. A lookup takes two of the key's 100 calls an hour,
-so a beer asked again within 10 minutes is answered from memory, and when the hour's calls are used
-up the reply says so.
+so a beer asked again within 10 minutes is answered from memory. The three commands share one budget
+of 90 calls an hour, so no one can spend the key past its limit; when it is used up, or Untappd says
+the key has no calls left, the reply says so and the bot makes no call for 10 minutes.
 
 `!brewery` does the same for a brewery: its type, city and country, rating, check-in count and
 Untappd link, e.g. `Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins -

@@ -3,9 +3,18 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from beer_command import (BeerCommand, BreweryCommand, TrendingCommand, format_abv, format_beer, format_brewery,
+import beer_command as beer_module
+from beer_command import (CallBudget, remaining_calls, BeerCommand, BreweryCommand, TrendingCommand, format_abv, format_beer, format_brewery,
                           format_count, format_trending)
 from tests.conftest import make_json_response
+
+
+@pytest.fixture(autouse=True)
+def fresh_budget(monkeypatch):
+    """The call budget is shared by the whole bot, so each test starts with a fresh one."""
+    budget = CallBudget()
+    monkeypatch.setattr(beer_module, "BUDGET", budget)
+    return budget
 
 
 def search_reply(bid=3839, **beer):
@@ -255,10 +264,12 @@ class TestTrendingCommand:
             assert trending_command.execute() == "Error: Unexpected reply from Untappd. (via Untappd)"
         assert get.call_count == 2
 
-    def test_rate_limit_and_errors(self, trending_command):
-        with patch.object(trending_command.session, "get", side_effect=replies(
-                make_json_response({}, status_code=429), make_json_response({}, status_code=503, reason="Unavailable"))):
+    def test_rate_limit_and_errors(self, trending_command, monkeypatch):
+        with patch.object(trending_command.session, "get", side_effect=replies(make_json_response({}, status_code=429))):
             assert "hourly limit is used up" in trending_command.execute()
+        monkeypatch.setattr(beer_module, "BUDGET", CallBudget())
+        with patch.object(trending_command.session, "get",
+                          side_effect=replies(make_json_response({}, status_code=503, reason="Unavailable"))):
             assert trending_command.execute() == "Error: Untappd returned HTTP 503 Unavailable."
 
     def test_missing_keys(self, monkeypatch):
@@ -350,3 +361,106 @@ class TestBreweryCommand:
         monkeypatch.delenv("UNTAPPD_CLIENT_ID")
         with patch("beer_command.load_dotenv"):
             assert "UNTAPPD_CLIENT_ID" in BreweryCommand().execute("sori")
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class TestCallBudget:
+    def test_at_most_max_calls_in_the_window(self):
+        clock = FakeClock()
+        budget = CallBudget(max_calls=3, window=3600, clock=clock)
+        taken = []
+        for _ in range(4):
+            taken.append(budget.take())
+            clock.now += 10
+        assert taken == [True, True, True, False]
+        clock.now = 1000 + 3599
+        assert budget.take() is False
+        clock.now = 1000 + 3600  # the first call has left the window, the second hasn't
+        assert budget.take() is True
+        assert budget.take() is False
+
+    def test_spent_pauses_every_call_until_the_pause_is_over(self):
+        clock = FakeClock()
+        budget = CallBudget(max_calls=90, pause=600, clock=clock)
+        budget.spent()
+        assert budget.take() is False
+        clock.now += 599
+        assert budget.take() is False
+        clock.now += 1
+        assert budget.take() is True
+
+    def test_a_refused_call_is_not_counted(self):
+        clock = FakeClock()
+        budget = CallBudget(max_calls=1, clock=clock)
+        budget.spent()
+        assert budget.take() is False
+        clock.now += budget.pause
+        assert budget.take() is True
+
+    @pytest.mark.parametrize("headers, expected", [({"X-Ratelimit-Remaining": "42"}, 42), ({"X-Ratelimit-Remaining": "0"}, 0),
+                                                   ({}, None), ({"X-Ratelimit-Remaining": "lots"}, None)])
+    def test_remaining_calls(self, headers, expected):
+        assert remaining_calls(headers) == expected
+
+
+def with_headers(response, **headers):
+    response.headers = {key.replace("_", "-"): value for key, value in headers.items()}
+    return response
+
+
+class TestTheBudgetInTheCommands:
+    def test_one_user_cannot_spend_more_than_the_budget(self, beer_command, monkeypatch):
+        monkeypatch.setattr(beer_module, "BUDGET", CallBudget(max_calls=5))
+        empty = {"response": {"beers": {"items": []}}}
+        with patch.object(beer_command.session, "get", side_effect=replies(*[empty] * 5)) as get:
+            results = [beer_command.execute(f"xq{i}") for i in range(10)]
+        assert get.call_count == 5
+        assert all(r.startswith("No beer found") for r in results[:5])
+        assert all("hourly limit is used up" in r for r in results[5:])
+
+    def test_the_three_commands_share_one_budget(self, beer_command, brewery_command, trending_command, monkeypatch):
+        monkeypatch.setattr(beer_module, "BUDGET", CallBudget(max_calls=2))
+        with patch.object(beer_command.session, "get", side_effect=replies({"response": {"beers": {"items": []}}})), \
+             patch.object(brewery_command.session, "get", side_effect=replies({"response": {"brewery": {"items": []}}})), \
+             patch.object(trending_command.session, "get") as trending_get:
+            beer_command.execute("a")
+            brewery_command.execute("b")
+            assert "hourly limit is used up" in trending_command.execute()
+        trending_get.assert_not_called()
+
+    def test_after_a_429_no_call_is_made_until_the_pause_is_over(self, beer_command, fresh_budget):
+        clock = FakeClock()
+        fresh_budget.clock = clock
+        limited = make_json_response({}, status_code=429, reason="Too Many Requests")
+        with patch.object(beer_command.session, "get", side_effect=replies(limited, search_reply(), info_reply())) as get:
+            assert "hourly limit is used up" in beer_command.execute("kbs")
+            assert "hourly limit is used up" in beer_command.execute("other")
+            assert get.call_count == 1
+            clock.now += fresh_budget.pause
+            assert beer_command.execute("kbs") == EXPECTED
+        assert get.call_count == 3
+
+    def test_a_reply_with_no_calls_left_is_shown_then_calls_pause(self, beer_command, fresh_budget):
+        clock = FakeClock()
+        fresh_budget.clock = clock
+        search = with_headers(make_json_response(search_reply()), X_Ratelimit_Remaining="1")
+        info = with_headers(make_json_response(info_reply()), X_Ratelimit_Remaining="0")
+        with patch.object(beer_command.session, "get", side_effect=[search, info]) as get:
+            assert beer_command.execute("kbs") == EXPECTED
+            assert "hourly limit is used up" in beer_command.execute("guinness")
+        assert get.call_count == 2
+
+    def test_a_cached_answer_needs_no_budget(self, beer_command, fresh_budget):
+        with patch.object(beer_command.session, "get", side_effect=replies(search_reply(), info_reply())):
+            beer_command.execute("kbs")
+        fresh_budget.spent()
+        with patch.object(beer_command.session, "get") as get:
+            assert beer_command.execute("kbs") == EXPECTED
+        get.assert_not_called()
