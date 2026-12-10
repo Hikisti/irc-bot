@@ -21,16 +21,19 @@ class ChannelRule:
     remove: tuple = ()
     only: tuple | None = None
     link_titles: bool = True
+    link_penalties: bool = True
 
 
 class ChannelConfig:
-    def __init__(self, rules, debug_channel, default_commands, default_link_titles):
+    def __init__(self, rules, debug_channel, default_commands, default_link_titles, default_link_penalties):
         self.rules = rules  # {channel as written: ChannelRule}, in file order
         self.debug_channel = debug_channel
         self.default_commands = frozenset(default_commands)
         self.default_link_titles = default_link_titles
+        self.default_link_penalties = default_link_penalties
         self._commands = {}
         self._link_titles = {}
+        self._link_penalties = {}
         for channel, rule in rules.items():
             if rule.only is not None:
                 commands = set(rule.only)
@@ -38,6 +41,7 @@ class ChannelConfig:
                 commands = (self.default_commands | set(rule.add)) - set(rule.remove)
             self._commands[channel.lower()] = frozenset(commands)
             self._link_titles[channel.lower()] = rule.link_titles
+            self._link_penalties[channel.lower()] = rule.link_penalties
 
     @property
     def channels(self):
@@ -52,6 +56,9 @@ class ChannelConfig:
 
     def link_titles(self, channel) -> bool:
         return self._link_titles.get((channel or "").lower(), self.default_link_titles)
+
+    def link_penalties(self, channel) -> bool:
+        return self._link_penalties.get((channel or "").lower(), self.default_link_penalties)
 
 
 def load(commands, path=CONFIG_FILE):
@@ -84,16 +91,16 @@ def parse(data, commands):
                 raise ChannelConfigError(f"{where}: unknown command {name}")
         return tuple(value)
 
-    def link_titles(table, where, default):
-        value = table.get("link_titles", default)
+    def switch(table, key, where, default):
+        value = table.get(key, default)
         if not isinstance(value, bool):
-            raise ChannelConfigError(f"{where}: link_titles must be true or false, got {value!r}")
+            raise ChannelConfigError(f"{where}: {key} must be true or false, got {value!r}")
         return value
 
     _only_keys(data, {"default", "debug", "channels"}, "the file")
 
     default = _table(data.get("default", {}), "[default]")
-    _only_keys(default, {"commands", "link_titles"}, "[default]")
+    _only_keys(default, {"commands", "link_titles", "link_penalties"}, "[default]")
     default_spec = default.get("commands", GENERAL)
     if default_spec == GENERAL:
         default_commands = set(main_aliases) - channel_only
@@ -103,7 +110,8 @@ def parse(data, commands):
             raise ChannelConfigError(
                 f"[default] commands: {', '.join(sorted(default_commands & channel_only))} is channel-only;"
                 " add it in the channels that should have it")
-    default_link_titles = link_titles(default, "[default]", True)
+    default_link_titles = switch(default, "link_titles", "[default]", True)
+    default_link_penalties = switch(default, "link_penalties", "[default]", True)
 
     debug = _table(data.get("debug"), "[debug]")
     _only_keys(debug, {"channel"}, "[debug]")
@@ -120,16 +128,17 @@ def parse(data, commands):
             raise ChannelConfigError(f"{where}: listed twice (channel names ignore case)")
         seen.add(channel.lower())
         entry = _table(entry, where)
-        _only_keys(entry, {"add", "remove", "only", "link_titles"}, where)
+        _only_keys(entry, {"add", "remove", "only", "link_titles", "link_penalties"}, where)
         if "only" in entry and ({"add", "remove"} & set(entry)):
             raise ChannelConfigError(f"{where}: `only` replaces the default set, so it cannot go with add/remove")
         rules[channel] = ChannelRule(
             add=names(entry.get("add", []), f"{where} add"),
             remove=names(entry.get("remove", []), f"{where} remove"),
             only=names(entry["only"], f"{where} only") if "only" in entry else None,
-            link_titles=link_titles(entry, where, default_link_titles),
+            link_titles=switch(entry, "link_titles", where, default_link_titles),
+            link_penalties=switch(entry, "link_penalties", where, default_link_penalties),
         )
-    return ChannelConfig(rules, debug_channel, default_commands, default_link_titles)
+    return ChannelConfig(rules, debug_channel, default_commands, default_link_titles, default_link_penalties)
 
 
 def _table(value, where):

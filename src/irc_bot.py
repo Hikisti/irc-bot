@@ -11,6 +11,7 @@ from channel_state import ChannelState
 from command_handler import CommandHandler
 from joulukalenteri import STATE_FILE as JOULUKALENTERI_STATE_FILE
 from joulukalenteri import JoulukalenteriPoster
+from link_penalty import LinkPenalties
 from send_queue import PacedSender
 from url_fetcher import URLFetcher
 
@@ -49,6 +50,7 @@ class IrcBot:
         # channels.toml names both the production channels and the debug one, the default here.
         self.channels = channels if channels else [self.command_handler.channel_config.debug_channel]
         self.url_fetcher = URLFetcher(self)  # Initialize URL fetcher
+        self.link_penalties = LinkPenalties()
         self.auto_starter = None
         self.joulukalenteri_poster = None
         self.channel_state = ChannelState()  # op and topic in each channel, from what the server says
@@ -309,7 +311,14 @@ class IrcBot:
         if channel in self.channels:
             if msg.startswith("!"):  # Command handling
                 self.command_handler.handle_command(self, nick, channel, msg)
-            elif self.command_handler.url_titles_allowed(channel):  # Check for URLs in messages
+                return
+            # Before the title, which comes later from the fetcher's worker; and for every message, not only
+            # those with a link: the tail of a link split over two lines usually holds none.
+            if self.command_handler.link_penalties_allowed(channel):
+                penalty = self.link_penalties.check(channel, nick, msg, len(message.encode("utf-8")))
+                if penalty:
+                    self.send_message(channel, penalty)
+            if self.command_handler.url_titles_allowed(channel):  # Check for URLs in messages
                 self.url_fetcher.submit(nick, channel, msg)
     
     def stop(self):

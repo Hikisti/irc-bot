@@ -3,7 +3,7 @@
 A simple IRC bot (KukistiBot) with a handful of chat commands: weather, stock, crypto,
 electricity price, local time, F1 schedule, driving distance, IMDb and beer lookups, `!bjorck`, and live Liiga (ice
 hockey), NHL, and Superpesis (pesäpallo) score tracking. It also auto-fetches and posts page titles
-for links shared in channel.
+for links shared in channel, and hands out a hockey penalty for a very long link.
 
 ## Setup
 
@@ -380,11 +380,19 @@ looked up, a link that takes more than 20 seconds in all gets no reply, and whil
 earlier links new ones may be skipped. Wikimedia sites get a
 descriptive User-Agent (their robot policy asks for one); every other site gets a browser one.
 
+A very long link draws a penalty, posted before its title: `<nick>: 2+2 Syy: vitun ruma URL` for a link of
+250 characters or more, `<nick>: 5+20 Syy: vitun ruma URL` for 400 or more, or for a link so long that the
+sender's client split it over two lines (the line ends in a link near the IRC line limit, and the same
+nick's next message, within 5 seconds, starts with the rest of it). A message counts once, by its worst link.
+After a penalty, the same nick gets no other in that channel for 10 minutes, except a more severe one (a 5+20
+for the second half of a split link whose first half drew a 2+2), which starts the 10 minutes again. Nothing
+of this is kept over a restart.
+
 ## Channels
 
 The bot joins the channels below, and which commands work in each is set in `channels.toml` at the
 repository root. Every channel gets the default set: every command in the [commands table](#commands)
-except the live trackers and `!joulukalenteri`, plus link titles. Those are channel-only: one works only in a
+except the live trackers and `!joulukalenteri`, plus link titles and link penalties. Those are channel-only: one works only in a
 channel that adds it, and typing it elsewhere is silently ignored. `!help` lists what works in the
 channel it is asked in.
 
@@ -397,7 +405,7 @@ channel it is asked in.
 | `#nhl.fi` | `!nhl` |
 
 A channel can also remove commands from the default set, have its own set instead, or turn link
-titles off (`channels.toml` shows how). No channel does now.
+titles or link penalties off (`channels.toml` shows how). No channel does now.
 
 A mistake in `channels.toml` (an unknown command, a typo in a key) stops the bot at startup with a
 message naming it; the tests load the file, so CI catches it before a deploy.

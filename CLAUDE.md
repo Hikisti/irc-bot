@@ -41,8 +41,8 @@ Heikki for it) holds the server access details and runbook.
   allows. `src/channel_config.py` checks it at startup, and a mistake in it
   stops the bot with a message naming it. Each channel gets every command that
   isn't `CHANNEL_ONLY` and can add, remove or replace that set.
-  `CommandHandler.is_allowed()` and `url_titles_allowed()` are the only places
-  that read it. The live trackers are `CHANNEL_ONLY`, so a new tracker works
+  `CommandHandler.is_allowed()`, `url_titles_allowed()` and
+  `link_penalties_allowed()` are the only places that read it. The live trackers are `CHANNEL_ONLY`, so a new tracker works
   nowhere until a channel adds it.
 - **Live trackers.** `LiveTrackerCommand` (`src/live_tracker_command.py`) is
   the engine behind `LiigaCommand`, `PesisCommand` and `NHLCommand`. It owns

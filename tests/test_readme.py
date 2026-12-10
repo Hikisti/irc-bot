@@ -68,6 +68,7 @@ class TestChannelsSection:
         general = {c.ALIASES[0] for c in handler._commands if not c.CHANNEL_ONLY}
         assert handler.channel_config.default_commands == general
         assert handler.channel_config.default_link_titles is True
+        assert handler.channel_config.default_link_penalties is True
 
     def test_a_channel_off_the_default_rules_is_named_in_the_section(self, readme, handler):
         body = section(readme, "Channels")
@@ -76,6 +77,7 @@ class TestChannelsSection:
             channel: (*rule.remove, *(rule.only or ()))
             for channel, rule in config.rules.items()
             if rule.remove or rule.only is not None or rule.link_titles != config.default_link_titles
+            or rule.link_penalties != config.default_link_penalties
         }
         if not unusual:
             assert "No channel does now." in body

@@ -93,6 +93,9 @@ class CommandHandler:
     def url_titles_allowed(self, channel) -> bool:
         return self.channel_config.link_titles(channel)
 
+    def link_penalties_allowed(self, channel) -> bool:
+        return self.channel_config.link_penalties(channel)
+
     def help_text(self, channel) -> str:
         """One line listing every command usable in `channel` (same
         is_allowed() rule handle_command() enforces), in COMMAND_CLASSES

@@ -189,6 +189,49 @@ class TestUrlTitlesInExclusiveChannel:
         bot.process_message(":alice!a@host PRIVMSG #exclusive :!stock aapl")
         bot.command_handler.handle_command.assert_called_once()
 
+class TestLinkPenaltiesRouting:
+    """process_message() hands every channel message that is not a command to the link penalties, before the
+    link goes to the title fetcher, so the penalty goes out first."""
+
+    LONG_URL = "https://scontent.xx.fbcdn.net/v/photo.jpg?oh=" + "a" * 300
+
+    @pytest.fixture(autouse=True)
+    def channels(self, bot):
+        bot.channels = ["#quiet", "#nakkimuusi"]
+        bot.command_handler.channel_config = parse_channels({
+            "debug": {"channel": "#bottest123"},
+            "channels": {"#quiet": {"link_penalties": False}, "#nakkimuusi": {}},
+        }, bot.command_handler._commands)
+        bot._sender = MagicMock()
+        bot.url_fetcher = MagicMock()
+
+    def sent(self, bot):
+        return [c.args[0] for c in bot._sender.send.call_args_list]
+
+    def test_a_long_link_gets_the_penalty_before_its_title(self, bot):
+        order = MagicMock()
+        bot._sender.send.side_effect = lambda *a, **k: order("penalty")
+        bot.url_fetcher.submit.side_effect = lambda *a: order("title")
+        bot.process_message(f":alice!a@host PRIVMSG #nakkimuusi :katso {self.LONG_URL}")
+        assert self.sent(bot) == ["PRIVMSG #nakkimuusi :alice: 2+2 Syy: vitun ruma URL"]
+        assert [c.args[0] for c in order.call_args_list] == ["penalty", "title"]
+
+    def test_the_tail_of_a_split_link_reaches_the_penalties(self, bot):
+        first = f":alice!a@host PRIVMSG #nakkimuusi :{'katsokaa tätä ' * 10}{self.LONG_URL}"
+        bot.process_message(first)
+        bot.process_message(":alice!a@host PRIVMSG #nakkimuusi :&oe=6760ABCD")
+        assert self.sent(bot)[-1] == "PRIVMSG #nakkimuusi :alice: 5+20 Syy: vitun ruma URL"
+
+    def test_no_penalty_where_the_channel_turned_them_off(self, bot):
+        bot.process_message(f":alice!a@host PRIVMSG #quiet :katso {self.LONG_URL}")
+        assert self.sent(bot) == []
+        bot.url_fetcher.submit.assert_called_once()
+
+    def test_a_command_with_a_long_link_draws_no_penalty(self, bot):
+        bot.command_handler.handle_command = MagicMock()
+        bot.process_message(f":alice!a@host PRIVMSG #nakkimuusi :!imdb {self.LONG_URL}")
+        assert self.sent(bot) == []
+
 class TestSendRaw:
     def test_sends_the_message_with_crlf(self, bot):
         # sendall() (not send()) guarantees the whole line goes out in one

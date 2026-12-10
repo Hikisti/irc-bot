@@ -58,6 +58,9 @@ class TestTheRealFile:
     def test_link_titles_are_on_everywhere(self, handler):
         assert all(handler.url_titles_allowed(c) for c in (*self.JOINED, "#bottest123"))
 
+    def test_link_penalties_are_on_everywhere(self, handler):
+        assert all(handler.link_penalties_allowed(c) for c in (*self.JOINED, "#bottest123"))
+
     def test_the_live_trackers_and_the_calendar_are_the_channel_only_commands(self, handler):
         assert {c.ALIASES[0] for c in handler._commands if c.CHANNEL_ONLY} == set(self.CHANNEL_ONLY)
 
@@ -67,7 +70,7 @@ class TestRules:
         rules = config({"#a": {}})
         assert rules.allows("!weather", "#a") and rules.allows("!stock", "#a")
         assert not rules.allows("!liiga", "#a")
-        assert rules.link_titles("#a")
+        assert rules.link_titles("#a") and rules.link_penalties("#a")
 
     def test_add_brings_a_channel_only_command_in(self):
         rules = config({"#a": {"add": ["!liiga"]}, "#b": {}})
@@ -96,6 +99,16 @@ class TestRules:
         rules = config({"#a": {"link_titles": True}, "#b": {}}, default={"link_titles": False})
         assert rules.link_titles("#a") and not rules.link_titles("#b")
 
+    def test_a_channel_can_turn_link_penalties_off_and_keep_titles(self):
+        rules = config({"#a": {"link_penalties": False}, "#b": {}})
+        assert not rules.link_penalties("#a") and rules.link_titles("#a")
+        assert rules.link_penalties("#b")
+
+    def test_link_penalties_off_by_default_and_on_in_one_channel(self):
+        rules = config({"#a": {"link_penalties": True}, "#b": {}}, default={"link_penalties": False})
+        assert rules.link_penalties("#a") and not rules.link_penalties("#b")
+        assert not rules.link_penalties("#debug")
+
     def test_channel_names_ignore_case(self):
         rules = config({"#A": {"add": ["!liiga"], "link_titles": False}})
         assert rules.allows("!liiga", "#a") and not rules.link_titles("#a")
@@ -103,7 +116,7 @@ class TestRules:
     def test_a_channel_not_in_the_file_gets_the_default_set(self):
         rules = config({"#a": {"add": ["!liiga"]}})
         assert rules.allows("!weather", "#debug") and not rules.allows("!liiga", "#debug")
-        assert rules.link_titles("#debug")
+        assert rules.link_titles("#debug") and rules.link_penalties("#debug")
 
     def test_channels_keep_file_order(self):
         assert config({"#b": {}, "#a": {}}).channels == ("#b", "#a")
@@ -120,6 +133,8 @@ class TestMistakesFailLoudly:
         ({"#a": {"add": "!liiga"}}, None, "expected a list of commands"),
         ({"#a": {"ad": ["!liiga"]}}, None, "unknown key ad"),
         ({"#a": {"link_titles": "no"}}, None, "link_titles must be true or false"),
+        ({"#a": {"link_penalties": 1}}, None, "link_penalties must be true or false"),
+        ({"#a": {}}, {"link_penalties": "yes"}, "link_penalties must be true or false"),
         ({"a": {}}, None, "'a' is not a channel name"),
         ({"#a": {}, "#A": {}}, None, "listed twice"),
         ({}, None, "no channels"),
