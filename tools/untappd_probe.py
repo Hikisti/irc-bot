@@ -72,8 +72,10 @@ def call(session, credentials, secrets, label, path, params=None, with_values=Tr
     """Make one GET and print its status, rate-limit headers and reply shape. Returns the JSON or None."""
     print(f"\n=== {label}")
     try:
+        # No redirects: requests would re-send the query string, key included, to whatever a Location
+        # header names. The bot's own calls refuse them for the same reason.
         response = session.get(f"{BASE_URL}{path}", params={**credentials, **(params or {})},
-                               timeout=TIMEOUT_SECONDS)
+                               timeout=TIMEOUT_SECONDS, allow_redirects=False)
     except requests.RequestException as e:
         # The exception text can hold the URL, and with it the key.
         print(scrub(f"request failed: {type(e).__name__}: {e}", secrets))

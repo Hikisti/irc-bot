@@ -1144,7 +1144,8 @@ def test_untappd_probe_never_prints_the_key_or_user_from_a_failed_request(monkey
     monkeypatch.setenv("UNTAPPD_CLIENT_SECRET", "the-secret")
     calls = []
 
-    def failing_get(self, url, params=None, timeout=None):
+    def failing_get(self, url, params=None, timeout=None, allow_redirects=True):
+        assert allow_redirects is False, "a redirect would re-send the key in the query string"
         calls.append(url)
         assert len(calls) <= 4, "at most four calls"
         raise untappd_probe.requests.ConnectionError(

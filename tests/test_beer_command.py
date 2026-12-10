@@ -147,11 +147,17 @@ class TestBeerCommand:
                           side_effect=replies(untappd_response({}, status_code=429, reason="Too Many Requests"))):
             assert "hourly limit is used up" in beer_command.execute("kbs")
 
-    def test_http_error_never_shows_the_key(self, beer_command):
+    @pytest.mark.parametrize("status, reason", [
+        (500, "Server Error"),
+        (401, "Unauthorized"),  # a key revoked or expired while the bot runs
+        (403, "Forbidden"),
+    ])
+    def test_http_error_never_shows_the_key(self, beer_command, status, reason):
         with patch.object(beer_command.session, "get",
-                          side_effect=replies(untappd_response({}, status_code=500, reason="Server Error"))):
+                          side_effect=replies(untappd_response({}, status_code=status, reason=reason))):
             result = beer_command.execute("kbs")
-        assert result == "Error: Untappd returned HTTP 500 Server Error."
+        assert result == f"Error: Untappd returned HTTP {status} {reason}."
+        assert "test-id" not in result and "test-secret" not in result
 
     @pytest.mark.parametrize("exc", [
         requests.exceptions.ConnectionError("https://api.untappd.com/v4/search/beer?client_secret=test-secret"),
