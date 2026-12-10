@@ -164,11 +164,12 @@ gets each future's result or exception separately.
 - **Security audit** for changes to code that handles untrusted input (user
   arguments that reach an outside service, link titles, IRC message handling,
   `send_message`), to the deploy pipeline, or for a major upgrade of the HTTP
-  libraries or Python. Use the `security-audit` skill in quick profile,
-  limited to the changed files, about 15 agents at most, on a day without
-  tracked games. Reports stay outside the repository; keep the ledger for the
-  next run. Fix a confirmed problem before any public issue describes it;
-  leads that can't be fixed now go in issues without step-by-step detail.
+  libraries or Python. Run `/audit-change`: the `security-audit` skill in
+  quick profile, limited to the changed files, about 15 agents at most, on a
+  day without tracked games. Reports stay outside the repository; keep the
+  ledger for the next run. Fix a confirmed problem before any public issue
+  describes it; leads that can't be fixed now go in issues without
+  step-by-step detail.
 - **Refactoring is triggered, not scheduled.** Propose it (never fold it into
   a feature or fix) at a third copy of a pattern or a file past about 600
   lines. It must not change behaviour, goes in its own move-only commit, and
