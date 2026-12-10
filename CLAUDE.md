@@ -194,6 +194,15 @@ chat.
   what was posted. Notes left only in the chat are lost. `/issue-update` has
   the how: the `## Status` rewrite, the pinned tracking issue's line, labels,
   the scan for server details.
+- **Waiting for live evidence has a limit.** A fixed and deployed issue that
+  stays open "until seen in a real game" is closed when all three hold: tests
+  reproduce the failure and fail with the fix taken out (and the replay
+  passes, where the issue had one); it has gone at least 30 days and 20
+  slates of its league without a sighting; and the journal line that would
+  show a recurrence is in the server's `nightcheck.sh` and in
+  `tools/journal_report.py`. The closing note gives the days and slates and
+  says to reopen on a sighting. Rare events don't keep an issue open by
+  themselves: the fix stays deployed and the morning check still sees the line.
 - At the start of a session, and before any push, run `gh pr list` and
   mention every open pull request (most are Dependabot bumps). Merging one is
   a push: it deploys and can restart the bot.

@@ -77,6 +77,16 @@ Then check each night in turn.
    changed between the first FINAL poll` (#70), `retrying once` (#45), a retraction that waited for
    its reason (#64), `attendance ... found <s> s after` (#65), `gave up after` (#88/#89).
 
+   Then the limit (CLAUDE.md, "GitHub issues"). For each waiting issue, take its deploy date from
+   the Status and count its league's game days since, up to last night, from the public schedule
+   (NHL `/v1/schedule/<date>` week by week, regular-season games; Liiga the season's games list by
+   start date). An issue past both 30 days and 20 slates, whose tests fail without the fix and whose
+   journal line is in `nightcheck.sh` (DEPLOY.md, "Checking a game night") and
+   `tools/journal_report.py`, gets a drafted closing: the Status `Closed <date> on tests and replay:
+   not seen in N slates over D days; reopen if <line> shows it misbehaving.`, the ticked tracking
+   line, and `--reason completed`. An issue past the limit that misses a condition is named in the
+   report, with what it lacks.
+
 ## The report to Heikki
 
 - One line per game: teams, the FINAL as posted, the official result, OK or the difference.
