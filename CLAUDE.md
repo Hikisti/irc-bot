@@ -48,7 +48,8 @@ Heikki for it) holds the server access details and runbook.
   the engine behind `LiigaCommand`, `PesisCommand` and `NHLCommand`. It owns
   the start/stop/next lifecycle, the poll loop, and the early-start and
   already-finished guards, so look there first. Each sport supplies
-  `_poll_once`, `_fetch_today_items` and `_build_initial_state`. Each sport
+  `_poll_once`, `_fetch_today_items` and `_build_initial_state`. Adding a
+  sport, a league or a feed endpoint: `/new-tracker`. Each sport
   command is built from mixins, one module per job:
   - NHL: `nhl_goal_ledger.py` (what has been announced, `NO GOAL:`
     retractions with a reason), `nhl_goal_format.py` (the GOAL line, its
