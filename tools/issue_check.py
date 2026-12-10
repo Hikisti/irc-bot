@@ -5,8 +5,8 @@ reading what this printed.
     .venv/bin/python tools/issue_check.py check [N ...]     # labels, Status sections, the tracking list
     .venv/bin/python tools/issue_check.py scan FILE ...     # server details or chat in a draft
     .venv/bin/python tools/issue_check.py status N FILE     # issue N's body, its Status replaced by FILE
-    .venv/bin/python tools/issue_check.py track N FILE [--section Low]
-                                                            # the tracking issue's body, N's line from FILE
+    .venv/bin/python tools/issue_check.py track N FILE [N FILE ...] [--section Low]
+                                                            # the tracking issue's body, each N's line from its FILE
 
 The tracking issue is the repository's pinned issue. Exit 0 = nothing to look at, 1 = something to
 look at (check, scan) or the change could not be made (status, track).
@@ -117,6 +117,28 @@ def replace_tracking_line(tracking_body, number, line, section=None):
     return tracking_body[:at] + "\n" + line + tracking_body[at:]
 
 
+def replace_tracking_lines(tracking_body, lines, section=None):
+    """The tracking body with each (number, line) of `lines` applied in turn, so several issues'
+    lines change in one body instead of each starting again from the live one."""
+    for number, line in lines:
+        tracking_body = replace_tracking_line(tracking_body, number, line, section)
+    return tracking_body
+
+
+def track_args(args):
+    """([(number, path)], section) from `track`'s arguments: `N FILE [N FILE ...] [--section S]`."""
+    args, section = list(args), None
+    if "--section" in args:
+        at = args.index("--section")
+        if at + 1 >= len(args):
+            raise ValueError("--section needs a name (High, Medium or Low)")
+        section = args.pop(at + 1)
+        args.pop(at)
+    if not args or len(args) % 2:
+        raise ValueError("track needs N FILE pairs")
+    return [(int(n.lstrip("#")), path) for n, path in zip(args[::2], args[1::2])], section
+
+
 def scan_hits(text, values):
     """[(line_number, what)] for lines of a draft that carry a server detail or chat. The value
     itself is not repeated."""
@@ -185,6 +207,9 @@ def scan(paths):
 
 
 def main(argv):
+    if "-h" in argv[1:] or "--help" in argv[1:]:
+        print(__doc__)
+        return 0
     if len(argv) < 2 or argv[1] not in ("check", "scan", "status", "track"):
         print(__doc__)
         return 2
@@ -198,10 +223,9 @@ def main(argv):
             number, path = int(args[0].lstrip("#")), args[1]
             sys.stdout.write(replace_status(body_of(number), open(path, encoding="utf-8").read()))
         else:
-            number, path = int(args[0].lstrip("#")), args[1]
-            section = args[args.index("--section") + 1] if "--section" in args else None
-            line = open(path, encoding="utf-8").read()
-            sys.stdout.write(replace_tracking_line(body_of(tracking_issue()), number, line, section).rstrip() + "\n")
+            pairs, section = track_args(args)
+            lines = [(number, open(path, encoding="utf-8").read()) for number, path in pairs]
+            sys.stdout.write(replace_tracking_lines(body_of(tracking_issue()), lines, section).rstrip() + "\n")
     except (IndexError, ValueError) as error:
         print("issue_check: %s" % error, file=sys.stderr)
         return 1

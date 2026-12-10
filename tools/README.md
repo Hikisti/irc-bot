@@ -226,8 +226,9 @@ The tracking issue is the repository's pinned issue.
   `fetch_night.conf`, the same check as `pre_push.py`) or chat (a journal host prefix, an IRC
   `nick!user@host`, a home directory path), named, never printed.
 - `status N FILE`: issue N's body with its `## Status` section replaced by the file.
-- `track N FILE [--section Low]`: the tracking issue's body with issue N's checklist line replaced
-  by the file's line, or added at the end of that section's list.
+- `track N FILE [N FILE ...] [--section Low]`: the tracking issue's body with each issue N's
+  checklist line replaced by its file's line, or added at the end of that section's list. All the
+  pairs go into one body, since each run starts again from the live one.
 
 Exit 1 means something to look at (`check`, `scan`) or a change that could not be made.
 

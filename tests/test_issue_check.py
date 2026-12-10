@@ -113,6 +113,38 @@ class TestTrackingList:
         with pytest.raises(ValueError, match="must start"):
             issue_check.replace_tracking_line(TRACKING, 97, "- [ ] #98 wrong number")
 
+    def test_several_lines_change_in_one_body(self):
+        # Each `track` run used to start from the live body, so chained runs kept only the last line.
+        new = issue_check.replace_tracking_lines(TRACKING, [
+            (101, "- [x] #101 Liiga: placeholder attendance. Closed."),
+            (97, "- [ ] #97 Morning fetch. Deployed."),
+            (104, "- [ ] #104 A skill."),
+        ], section="Low")
+        assert "#101 Liiga: placeholder attendance. Closed." in new
+        assert "- [ ] #97 Morning fetch. Deployed.\n- [ ] #104 A skill.\n\n## Suggested order" in new
+
+    @pytest.mark.parametrize("args, expected", [
+        (["97", "a.md"], ([(97, "a.md")], None)),
+        (["#97", "a.md", "104", "b.md", "--section", "Low"], ([(97, "a.md"), (104, "b.md")], "Low")),
+        (["--section", "Low", "104", "b.md"], ([(104, "b.md")], "Low")),
+    ])
+    def test_track_takes_number_file_pairs(self, args, expected):
+        assert issue_check.track_args(args) == expected
+
+    @pytest.mark.parametrize("args, message", [
+        ([], "pairs"), (["97"], "pairs"), (["97", "a.md", "104"], "pairs"),
+        (["97", "a.md", "--section"], "--section needs"), (["x", "a.md"], "invalid literal"),
+    ])
+    def test_track_refuses_incomplete_arguments(self, args, message):
+        with pytest.raises(ValueError, match=message):
+            issue_check.track_args(args)
+
+
+@pytest.mark.parametrize("argv", [["issue_check.py", "--help"], ["issue_check.py", "track", "-h"]])
+def test_help_prints_the_usage(argv, capsys):
+    assert issue_check.main(argv) == 0
+    assert "track N FILE [N FILE ...]" in capsys.readouterr().out
+
 
 class TestScan:
     def test_a_journal_prefix_a_nick_and_a_home_path_are_found(self):

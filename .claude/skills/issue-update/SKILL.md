@@ -68,10 +68,12 @@ patterns.
 
     gh issue comment N --body-file COMMENT.md
     .venv/bin/python tools/issue_check.py status N STATUS.md > BODY.md && gh issue edit N --body-file BODY.md
-    .venv/bin/python tools/issue_check.py track N LINE.md [--section Low] > TRACKING.md && gh issue edit <tracking> --body-file TRACKING.md
+    .venv/bin/python tools/issue_check.py track N LINE.md [N2 LINE2.md ...] [--section Low] > TRACKING.md && gh issue edit <tracking> --body-file TRACKING.md
 
-`status` and `track` only print the new body; read it before posting it. `track` needs `--section`
-only for an issue that has no line yet, and puts it at the end of that section's list. If the
+`status` and `track` only print the new body; read it before posting it. Both start from the live
+body on GitHub, so give `track` every changed line in one run: two runs before a post keep only
+the second one's line. `track` needs `--section` only for an issue that has no line yet, and puts
+it at the end of that section's list. If the
 priority of an issue changes, move its line to the new section, and add a comment with the reasons.
 
 A new issue:
