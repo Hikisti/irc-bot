@@ -81,7 +81,7 @@ class TestFormatting:
         assert format_nick(rows, "MATTI") == "Matti: 29 min (1×2+2, 1×5+20), latest 2026-12-10"
 
     def test_a_nick_with_no_penalties(self):
-        assert format_nick([], "liisa") == "liisa: no penalties in this channel."
+        assert format_nick([], "liisa") == "Jäähyt: no penalties for liisa in this channel."
 
 
 class TestCommand:
@@ -96,12 +96,15 @@ class TestCommand:
         assert jaahyt("matti") == "matti: 4 min (1×2+2), latest 2026-12-09"
 
     def test_only_the_first_word_counts_and_it_is_cut_short(self, jaahyt):
-        assert jaahyt("liisa and more") == "liisa: no penalties in this channel."
-        assert jaahyt("x" * 100) == f"{'x' * penalty_stats.MAX_NICK_CHARS}: no penalties in this channel."
+        assert jaahyt("liisa and more") == "Jäähyt: no penalties for liisa in this channel."
+        assert jaahyt("x" * 100) == f"Jäähyt: no penalties for {'x' * penalty_stats.MAX_NICK_CHARS} in this channel."
+
+    def test_the_reply_never_starts_with_the_users_word(self, jaahyt):
+        assert jaahyt("!op").startswith("Jäähyt: ")
 
     def test_quotes_in_the_nick_are_only_text(self, jaahyt):
         record("#c", "matti", MINOR)
-        assert jaahyt("x'OR'1'='1") == "x'OR'1'='1: no penalties in this channel."
+        assert jaahyt("x'OR'1'='1") == "Jäähyt: no penalties for x'OR'1'='1 in this channel."
 
     def test_a_database_that_cannot_be_read(self, jaahyt, monkeypatch, capsys):
         def broken():

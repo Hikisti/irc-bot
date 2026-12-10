@@ -61,7 +61,7 @@ def format_standings(rows):
 def format_nick(rows, asked):
     row = next((row for row in rows if row[0] == asked.lower()), None)
     if row is None:
-        return f"{asked}: no penalties in this channel."
+        return f"Jäähyt: no penalties for {asked} in this channel."  # a fixed start: a user who chose the first word could make another bot read it as a command
     latest = datetime.datetime.fromisoformat(row[4]).astimezone(HELSINKI_TZ).date().isoformat()
     return f"{row[1]}: {minutes(row)} min ({breakdown(row)}), latest {latest}"
 
