@@ -79,6 +79,11 @@ Heikki for it) holds the server access details and runbook.
   the schedule lacks. `liiga_scoreboard.py` reads the tracker's games list. A
   subcommand other than start/stop/next goes in `SUBCOMMANDS`, and in an
   `execute()` placed ahead of `LiveTrackerCommand`'s in the MRO.
+- **Database.** SQLite through the standard library, in `src/database.py`:
+  one gitignored file in `src/` that the deploy leaves alone, the tables
+  created on first use, one short connection per use. A feature that uses it
+  degrades when it fails, and the bot carries on. Every test gets a temporary
+  database from `tests/conftest.py`, so none touches the real file.
 - **The feeds are unofficial, reverse-engineered APIs** (`liiga.fi`,
   `pesistulokset.fi`, `api-web.nhle.com`) and can change shape without notice.
   Stay defensive: never crash on an unexpected field, degrade to an error
