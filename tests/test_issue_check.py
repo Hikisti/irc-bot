@@ -59,6 +59,25 @@ class TestStatus:
     def test_has_status(self):
         assert issue_check.has_status(self.BODY) and not issue_check.has_status("## Statuses\nx")
 
+    def test_stacked_sections_become_one(self):
+        # The shape #119 had: an empty heading directly followed by older statuses.
+        body = "Intro.\n\n## Status\n## Status\nPushed.\n\n## Status\nCommitted.\n\n## Notes\nKept.\n"
+        new = issue_check.replace_status(body, "Closed.")
+        assert new == "Intro.\n\n## Status\nClosed.\n\n## Notes\nKept.\n"
+
+    def test_a_stale_section_after_other_headings_is_removed(self):
+        body = "## Status\nNew-ish.\n\n## Notes\nKept.\n\n## Status\nOld.\n"
+        new = issue_check.replace_status(body, "Now.")
+        assert new == "## Status\nNow.\n\n## Notes\nKept.\n"
+
+    @pytest.mark.parametrize("body, problems", [
+        ("Intro.\n\n## Status\nOne.\n", []),
+        ("Intro only.\n", ["no '## Status' section"]),
+        ("## Status\n## Status\nTwo.\n", ["2 '## Status' sections"]),
+    ])
+    def test_exactly_one_status_is_expected(self, body, problems):
+        assert issue_check.status_problems(body) == problems
+
 
 class TestTrackingList:
     def test_a_line_is_found_by_its_number_only(self):

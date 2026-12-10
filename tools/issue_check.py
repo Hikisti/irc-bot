@@ -50,6 +50,17 @@ def has_status(body):
     return bool(STATUS_RE.search(body or ""))
 
 
+def status_problems(body):
+    """What is wrong with an open issue's `## Status`: there must be exactly one. A second one is
+    left behind by an edit by hand or a status pasted with its heading, and reads as current."""
+    count = len(STATUS_RE.findall(body or ""))
+    if count == 0:
+        return ["no '## Status' section"]
+    if count > 1:
+        return ["%d '## Status' sections" % count]
+    return []
+
+
 def tracking_line(tracking_body, number):
     """The tracking list's line for an issue, or None."""
     match = re.search(LINE_RE.format(n=number), tracking_body or "", re.M)
@@ -76,10 +87,12 @@ def tracking_problems(issues, tracking_body, tracking_number):
 
 
 def replace_status(body, status_text):
-    """The body with its `## Status` section replaced (or added at the end) by status_text."""
+    """The body with its `## Status` section replaced (or added at the end) by status_text. Any
+    further `## Status` sections are stale and removed, so one current status remains."""
     section = "## Status\n" + status_text.strip() + "\n"
     if has_status(body):
-        new = STATUS_RE.sub(lambda _: section + "\n", body, count=1)
+        sections = iter([section + "\n"])
+        new = STATUS_RE.sub(lambda _: next(sections, ""), body)
         return new.rstrip() + "\n"
     return (body or "").rstrip() + "\n\n" + section
 
@@ -144,8 +157,8 @@ def check(numbers):
             continue
         for problem in label_problems([label["name"] for label in issue["labels"]]):
             found.append((issue["number"], problem))
-        if not has_status(issue["body"]):
-            found.append((issue["number"], "no '## Status' section"))
+        for problem in status_problems(issue["body"]):
+            found.append((issue["number"], problem))
     found += tracking_problems(issues, body_of(tracking), tracking)
     print("Tracking issue: #%d. Checked %d issue(s)." % (tracking, len(issues)))
     for number, problem in sorted(found):
