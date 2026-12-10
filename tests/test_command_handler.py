@@ -317,13 +317,17 @@ class TestHelp:
 
 
 class TestUsageConvention:
+    # Commands whose argument is optional, so a bare call has a real answer: !jäähyt without a nick gives the
+    # channel's standings.
+    ANSWERS_BARE = {"JaahytCommand"}
+
     def test_argument_taking_commands_reply_with_usage_when_called_bare(self, handler):
         # The guard behind CLAUDE.md's "Adding a command" step 3: a new
         # argument-taking command that answers a bare call with anything
         # other than a "Usage:" line fails here instead of going unnoticed.
         checked = []
         for command in handler._commands:
-            if not command.ALLOW_ARGS:
+            if not command.ALLOW_ARGS or type(command).__name__ in self.ANSWERS_BARE:
                 continue
             if command.needs_irc_context:
                 reply = command.execute("", irc_bot=MagicMock(), channel="#chan")

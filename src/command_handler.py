@@ -15,6 +15,7 @@ from beer_command import BeerCommand, BreweryCommand, TrendingCommand
 from nhl_command import NHLCommand
 from pesis_command import SuperpesisCommand, YkkospesisCommand
 from joulukalenteri import JoulukalenteriCommand
+from penalty_stats import JaahytCommand
 
 class CommandHandler:
     """Handles IRC bot commands and delegates them to specific classes.
@@ -50,6 +51,7 @@ class CommandHandler:
         SuperpesisCommand,
         YkkospesisCommand,
         JoulukalenteriCommand,
+        JaahytCommand,
     ]
 
     def __init__(self, channel_config=None):

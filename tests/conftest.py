@@ -32,6 +32,13 @@ from nhl_command import NHLCommand  # noqa: E402 - needs src/ on the path, set a
 from tests.nhl_test_helpers import html_response  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _temporary_database(tmp_path, monkeypatch):
+    """Every test gets its own empty database, never the bot's real file."""
+    import database
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "test.sqlite3"))
+
+
 def make_json_response(json_data, status_code=200, reason="Not Found"):
     """Shared mock for a requests.Response carrying a JSON body - used
     across every command's tests that talk to a JSON API (previously

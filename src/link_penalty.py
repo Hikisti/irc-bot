@@ -10,7 +10,7 @@ from url_fetcher import URLFetcher
 MINOR = "minor"
 MAJOR = "major"
 _RANK = {None: 0, MINOR: 1, MAJOR: 2}
-REPLIES = {MINOR: "2+2 Syy: vitun ruma URL", MAJOR: "5+20 Syy: vitun ruma URL"}
+LABELS = {MINOR: "2+2", MAJOR: "5+20"}
 
 MINOR_URL_CHARS = 250
 MAJOR_URL_CHARS = 400
@@ -28,6 +28,10 @@ _URL_CHARS = re.compile(r"[\w\-.~:/?#\[\]@!$&'()*+,;=%]+", re.ASCII)
 # or some length with a digit in it (the hex and base64 of signed links).
 _URL_ONLY_CHARS = set("/&=%")
 TAIL_MIN_CHARS = 16
+
+
+def reply(nick, level):
+    return f"{nick}: {LABELS[level]} Syy: vitun ruma URL"
 
 
 def level_for_length(url_chars):
@@ -101,7 +105,7 @@ class LinkPenalties:
         self._nicks = {}
 
     def check(self, channel, nick, message, line_bytes):
-        """The penalty reply for `message` ("<nick>: 2+2 ..."), or None. Every message goes through here, with
+        """The penalty to post for `message` (MINOR or MAJOR), or None. Every message goes through here, with
         or without a link, so that the one after a cut-off link can be recognised as its tail."""
         now = self._clock()
         self._forget_old(now)
@@ -116,7 +120,7 @@ class LinkPenalties:
         if level is None or not penalty_allowed(level, entry.last_level, entry.last_penalty_at, now):
             return None
         entry.last_level, entry.last_penalty_at = level, now
-        return f"{nick}: {REPLIES[level]}"
+        return level
 
     def _forget_old(self, now):
         keep = max(COOLDOWN_SECONDS, TAIL_WITHIN_SECONDS)

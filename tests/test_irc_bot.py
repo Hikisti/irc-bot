@@ -216,6 +216,12 @@ class TestLinkPenaltiesRouting:
         assert self.sent(bot) == ["PRIVMSG #nakkimuusi :alice: 2+2 Syy: vitun ruma URL"]
         assert [c.args[0] for c in order.call_args_list] == ["penalty", "title"]
 
+    def test_a_posted_penalty_is_counted_and_a_dropped_one_is_not(self, bot):
+        import penalty_stats
+        bot.process_message(f":alice!a@host PRIVMSG #nakkimuusi :katso {self.LONG_URL}")
+        bot.process_message(f":alice!a@host PRIVMSG #nakkimuusi :taas {self.LONG_URL}")  # cooldown
+        assert [row[1:4] for row in penalty_stats.totals("#nakkimuusi")] == [("alice", 1, 0)]
+
     def test_the_tail_of_a_split_link_reaches_the_penalties(self, bot):
         first = f":alice!a@host PRIVMSG #nakkimuusi :{'katsokaa tätä ' * 10}{self.LONG_URL}"
         bot.process_message(first)

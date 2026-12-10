@@ -3,7 +3,7 @@ import pytest
 
 from link_penalty import (
     COOLDOWN_SECONDS, MAJOR, MAJOR_URL_CHARS, MINOR, MINOR_URL_CHARS, SPLIT_LINE_BYTES, TAIL_WITHIN_SECONDS,
-    LinkPenalties, Previous, is_cut_off, is_tail, judge, level_for_length, penalty_allowed,
+    LinkPenalties, Previous, is_cut_off, is_tail, judge, level_for_length, penalty_allowed, reply,
 )
 
 
@@ -19,6 +19,11 @@ class FakeClock:
 
     def __call__(self):
         return self.now
+
+
+def test_the_replies():
+    assert reply("matti", MINOR) == "matti: 2+2 Syy: vitun ruma URL"
+    assert reply("pekka", MAJOR) == "pekka: 5+20 Syy: vitun ruma URL"
 
 
 class TestLength:
@@ -123,26 +128,25 @@ class TestLinkPenalties:
     def post(self, penalties, message, nick="matti", channel="#c", line_bytes=100):
         return penalties.check(channel, nick, message, line_bytes)
 
-    def test_the_replies(self, penalties):
-        assert self.post(penalties, url(300)) == "matti: 2+2 Syy: vitun ruma URL"
-        assert self.post(penalties, url(300), nick="liisa") == "liisa: 2+2 Syy: vitun ruma URL"
-        assert self.post(penalties, url(450), nick="pekka") == "pekka: 5+20 Syy: vitun ruma URL"
+    def test_the_levels(self, penalties):
+        assert self.post(penalties, url(300)) == MINOR
+        assert self.post(penalties, url(450), nick="pekka") == MAJOR
 
     def test_a_short_link_draws_nothing(self, penalties):
         assert self.post(penalties, "https://example.com/") is None
 
     def test_the_cooldown_timeline(self, penalties, clock):
-        assert self.post(penalties, url(300)).endswith("2+2 Syy: vitun ruma URL")
+        assert self.post(penalties, url(300)) == MINOR
         clock.now += 180
         assert self.post(penalties, url(300)) is None
         clock.now += 120  # 5 minutes after the 2+2
-        assert self.post(penalties, url(450)).endswith("5+20 Syy: vitun ruma URL")
+        assert self.post(penalties, url(450)) == MAJOR
         clock.now += 180
         assert self.post(penalties, url(500)) is None
         clock.now += 180
         assert self.post(penalties, url(300)) is None  # 6 minutes after the 5+20: the upgrade restarted it
         clock.now += 240
-        assert self.post(penalties, url(300)).endswith("2+2 Syy: vitun ruma URL")
+        assert self.post(penalties, url(300)) == MINOR
 
     def test_a_dropped_penalty_does_not_extend_the_cooldown(self, penalties, clock):
         self.post(penalties, url(300))
@@ -163,12 +167,12 @@ class TestLinkPenalties:
 
     def test_a_split_link_with_text_before_it_is_upgraded(self, penalties, clock):
         first = f"{'katsokaa tätä ' * 8}{url(300)}"
-        assert self.post(penalties, first, line_bytes=500).endswith("2+2 Syy: vitun ruma URL")
+        assert self.post(penalties, first, line_bytes=500) == MINOR
         clock.now += 1
-        assert self.post(penalties, "&oe=6760ABCD").endswith("5+20 Syy: vitun ruma URL")
+        assert self.post(penalties, "&oe=6760ABCD") == MAJOR
 
     def test_a_split_link_already_major_draws_one_penalty(self, penalties, clock):
-        assert self.post(penalties, url(450), line_bytes=500).endswith("5+20 Syy: vitun ruma URL")
+        assert self.post(penalties, url(450), line_bytes=500) == MAJOR
         clock.now += 1
         assert self.post(penalties, "&oe=6760ABCD") is None
 
@@ -190,7 +194,7 @@ class TestLinkPenalties:
         clock.now += 60
         assert self.post(penalties, url(300), line_bytes=500) is None
         clock.now += 1
-        assert self.post(penalties, "&oe=6760ABCD").endswith("5+20 Syy: vitun ruma URL")
+        assert self.post(penalties, "&oe=6760ABCD") == MAJOR
 
     def test_old_entries_are_forgotten(self, penalties, clock):
         self.post(penalties, url(300))

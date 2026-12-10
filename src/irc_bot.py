@@ -11,7 +11,8 @@ from channel_state import ChannelState
 from command_handler import CommandHandler
 from joulukalenteri import STATE_FILE as JOULUKALENTERI_STATE_FILE
 from joulukalenteri import JoulukalenteriPoster
-from link_penalty import LinkPenalties
+import penalty_stats
+from link_penalty import LinkPenalties, reply as penalty_reply
 from send_queue import PacedSender
 from url_fetcher import URLFetcher
 
@@ -315,9 +316,10 @@ class IrcBot:
             # Before the title, which comes later from the fetcher's worker; and for every message, not only
             # those with a link: the tail of a link split over two lines usually holds none.
             if self.command_handler.link_penalties_allowed(channel):
-                penalty = self.link_penalties.check(channel, nick, msg, len(message.encode("utf-8")))
-                if penalty:
-                    self.send_message(channel, penalty)
+                level = self.link_penalties.check(channel, nick, msg, len(message.encode("utf-8")))
+                if level:
+                    self.send_message(channel, penalty_reply(nick, level))
+                    penalty_stats.record(channel, nick, level)
             if self.command_handler.url_titles_allowed(channel):  # Check for URLs in messages
                 self.url_fetcher.submit(nick, channel, msg)
     

@@ -87,6 +87,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 | Ykköspesis live tracker | `!ykkospesis` | `start`, `stop`, or `next` | `!ykkospesis start` |
 | Björck | `!bjorck` | none | `!bjorck` |
 | io-tech Christmas calendar | `!joulukalenteri`, `!luukku` | none | `!luukku` |
+| Link penalty statistics | `!jäähyt`, `!jaahyt` | none, or a nick | `!jäähyt`, `!jäähyt matti` |
 | Help | `!help` | none | `!help` |
 
 `!help` lists the commands usable in the channel it's asked in, on one line (channel-restricted ones
@@ -385,8 +386,14 @@ A very long link draws a penalty, posted before its title: `<nick>: 2+2 Syy: vit
 sender's client split it over two lines (the line ends in a link near the IRC line limit, and the same
 nick's next message, within 5 seconds, starts with the rest of it). A message counts once, by its worst link.
 After a penalty, the same nick gets no other in that channel for 10 minutes, except a more severe one (a 5+20
-for the second half of a split link whose first half drew a 2+2), which starts the 10 minutes again. Nothing
-of this is kept over a restart.
+for the second half of a split link whose first half drew a 2+2), which starts the 10 minutes again. The
+cooldown is not kept over a restart.
+
+Each penalty posted is stored in a SQLite file next to the code (`src/.kukistibot.sqlite3`, gitignored, so a
+deploy leaves it alone). `!jäähyt` gives the channel's top five by penalty minutes, all-time, counting a 2+2 as
+4 minutes and a 5+20 as 25: `Jäähyt: matti 29 min (1×2+2, 1×5+20) | liisa 8 min (2×2+2)`. `!jäähyt <nick>`
+gives one nick's, with the date of the latest. Nicks are counted regardless of case; a changed nick starts
+from zero.
 
 ## Channels
 
