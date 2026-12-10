@@ -273,6 +273,10 @@ class UntappdClient(BaseCommand):
             raise _RateLimited
         if 300 <= response.status_code < 400:
             raise _Redirected
+        if response.status_code in (401, 403):
+            # The channel only sees "Untappd returned HTTP 401"; without this a revoked or expired key
+            # would go unnoticed until someone mentions it. "failed" is what journal_report flags.
+            print(f"Untappd: failed with HTTP {response.status_code}: the key was refused (revoked, expired or wrong?)")
         response.raise_for_status()
         data = response.json()
         return data.get("response") if isinstance(data, dict) else None
