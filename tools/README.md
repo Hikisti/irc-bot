@@ -167,8 +167,16 @@ with one login (`--probe` / `--sampler` copy the log once, as it holds every nig
 
 The windows are UTC. The server's details come from `tools/fetch_night.conf`, which is gitignored and
 holds `SERVER="<login>@<host>"`, `SERVICE="<the bot's unit>"`, `BOT_DIR="<the bot's checkout on the
-server>"` and `BOT_USER="<the user the bot runs as>"` (needed for `--probe` / `--sampler`). `--dry-run` prints the commands
+server>"` and `BOT_USER="<the user the bot runs as>"` (needed for `--probe` / `--sampler` / `--db`). `--dry-run` prints the commands
 without running them.
+
+`--db`, with nights or alone, also copies the newest database copy that `db_backup.py` made on the
+server into `tools/backups/kukistibot-<today, UTC>.sqlite3` (gitignored, folder 700 and file 600: it
+holds IRC nicks), keeping the newest 30. It is read like the probe logs, as `BOT_USER` through the
+sudo rule. A copy that cannot be read (none made yet, or the rule missing) comes back empty and is
+reported, without failing the nights' fetch; one that is not an SQLite file is not saved.
+
+    tools/fetch_night.sh --db
 
 No password is asked where the server allows it: the journal is read without sudo when the login is
 in a group that may read it (otherwise sudo asks, once per run). The probe logs are read only as
@@ -188,7 +196,9 @@ those after the newest `journal_*.log` up to yesterday (at most 7), each named l
 thresholds as `start_extras.py`, all in one `fetch_night.sh` call. Nights without games are skipped;
 a night not over yet, or a schedule that cannot be read, waits for the next run, and so does every
 night after it. A schedule that cannot be read is first read once more 2 minutes later (once per run),
-since the run at wake can start before the network is up.
+since the run at wake can start before the network is up. Until today's database copy is in
+`tools/backups/`, each run also asks for it (`--db`): in the same call as the nights, or on its own on
+a morning without games.
 
     .venv/bin/python tools/auto_fetch.py --dry-run    # the plan and the fetch command, runs nothing
 
@@ -197,6 +207,19 @@ that runs `tools/auto_fetch.py` from the checkout once a day and at login (`RunA
 skips a scheduled run the Mac was shut down for), and writes its output to
 `tools/logs/auto_fetch.log`. It logs in to the server only through `fetch_night.sh`, so it needs the
 password-free fetch set up first and an SSH key that works without a prompt.
+
+### `db_backup.py` - a daily copy of the bot's database
+
+Run on the server once a day by a systemd timer (the private deploy notes have the unit and the
+restore steps). The database (`src/database.py`) holds the all-time link penalty statistics, which
+nothing can rebuild. It copies the database with SQLite's backup API, which is consistent while the
+bot writes, checks the copy with `PRAGMA integrity_check`, and keeps the newest 7 dated copies in
+`tools/backups/` (gitignored) plus `kukistibot-latest.sqlite3`, the one `fetch_night.sh --db` reads.
+The copies are readable by the bot's user only. The live file is opened read-only and never created,
+so before the first penalty there is nothing to copy (exit 0). A failed or damaged copy exits 1 and
+leaves the earlier copies as they were.
+
+    .venv/bin/python tools/db_backup.py --dry-run
 
 ### `pre_push.py` - the checks before a push to main
 

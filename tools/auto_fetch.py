@@ -8,6 +8,8 @@ update window when the games allow. The nights are those after the newest fetche
 tools/logs/ up to yesterday (at most MAX_NIGHTS), so a missed morning or a failed fetch is caught up
 by the next run; nights without games, or not over yet, are skipped. A schedule that cannot be read is
 read once more after RETRY_WAIT_SECONDS: the run at wake can start before the network is up.
+It also asks for the server's newest database copy (fetch_night.sh --db) once a day: with the nights'
+fetch when there is one, or on its own on a morning without games, until today's copy is in BACKUP_DIR.
 
     .venv/bin/python tools/auto_fetch.py [--dry-run]
 
@@ -28,6 +30,7 @@ from start_extras import LIIGA_MIN_GAMES, NHL_MIN_GAMES  # noqa: E402
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(TOOLS_DIR, "logs")
+BACKUP_DIR = os.path.join(TOOLS_DIR, "backups")
 UTC = datetime.timezone.utc
 
 LEAD = datetime.timedelta(hours=1)
@@ -98,6 +101,11 @@ def fetch_args(nights):
     return args
 
 
+def database_copy_wanted(now):
+    """True until today's (UTC) database copy is in BACKUP_DIR: fetch_night.sh names it by that date."""
+    return not os.path.exists(os.path.join(BACKUP_DIR, f"kukistibot-{now:%Y-%m-%d}.sqlite3"))
+
+
 def starts_on(night, liiga, nhl):
     """(Liiga starts, NHL starts) for one date, or None if a schedule could not be read."""
     day = liiga._fetch_day(f"{night:%Y-%m-%d}")
@@ -141,10 +149,13 @@ def main(argv, now=None, run=subprocess.run, sleep=time.sleep):
             print(f"  {window.name}: {window.start:%H:%M} - {window.end:%Y-%m-%d %H:%M} UTC"
                   f"{' probe' if window.probe else ''}{' sampler' if window.sampler else ''}")
             nights.append(window)
-    if not nights:
+    database = database_copy_wanted(now)
+    if not nights and not database:
         print("  nothing to fetch")
         return 0
-    command = [os.path.join(TOOLS_DIR, "fetch_night.sh")] + fetch_args(nights)
+    if database:
+        print("  the database copy")
+    command = [os.path.join(TOOLS_DIR, "fetch_night.sh")] + fetch_args(nights) + (["--db"] if database else [])
     if dry_run:
         print("  would run: " + " ".join(f'"{a}"' if " " in a else a for a in command))
         return 0

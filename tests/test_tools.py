@@ -810,6 +810,85 @@ class TestFetchNight:
         result = self._run(tmp_path, "n1", "2026-11-23 23:00", "2026-11-24 06:00", bot_user="x'; rm")
         assert result.returncode == 2 and "BOT_USER" in result.stderr
 
+    def test_the_database_copy_alone_needs_no_night(self, tmp_path):
+        result = self._run(tmp_path, "--db", bot_user="botuser")
+        assert result.returncode == 0, result.stderr
+        command, copy = result.stdout.splitlines()
+        assert ("if ! timeout 300 sudo -n -u 'botuser' cat '/srv/bot/tools/backups/kukistibot-latest.sqlite3' "
+                f"| head -c {100 * 1024 * 1024} > ~/fetch_night/kukistibot_server.sqlite3; "
+                "then : > ~/fetch_night/kukistibot_server.sqlite3; fi") in command
+        assert "nightcheck" not in command and "journalctl -u" not in command
+        assert copy == "scp <server>:fetch_night/kukistibot_server.sqlite3 into tools/backups/kukistibot-<today, UTC>.sqlite3"
+
+    def test_the_database_copy_goes_in_the_same_login_as_the_nights(self, tmp_path):
+        result = self._run(tmp_path, "n1", "2026-11-23 23:00", "2026-11-24 06:00", "--db", bot_user="botuser")
+        command, logs, copy = result.stdout.splitlines()
+        assert command.count("ssh -t") == 1 and "journal_n1.txt" in command and "kukistibot_server.sqlite3" in command
+        assert "journal_n1.txt" in logs and "kukistibot_server" not in logs and "tools/backups/" in copy
+
+    def test_the_database_copy_without_a_bot_user_is_refused(self, tmp_path):
+        result = self._run(tmp_path, "--db")
+        assert result.returncode == 2 and "need BOT_USER" in result.stderr and result.stdout == ""
+
+    def test_no_night_and_no_database_is_refused(self, tmp_path):
+        assert self._run(tmp_path, bot_user="botuser").returncode == 2
+
+    def _fetch(self, tmp_path, served, *args):
+        """A real run (not --dry-run) with stand-ins for ssh and scp: scp copies the files in `served`
+        ({name: bytes}) into tools/logs/, as the real one would from the server's folder."""
+        import shutil
+        import subprocess
+        self._run(tmp_path, "--db", bot_user="botuser")  # writes the script and the conf
+        server, bin_dir = tmp_path / "server", tmp_path / "bin"
+        server.mkdir(exist_ok=True)
+        bin_dir.mkdir(exist_ok=True)
+        for name, content in served.items():
+            (server / name).write_bytes(content)
+        (bin_dir / "ssh").write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / "scp").write_text(f'#!/bin/sh\nfor a in "$@"; do last=$a; done\n'
+                                     f'for a in "$@"; do [ "$a" = "$last" ] || cp "{server}/${{a##*/}}" "$last"; done\n')
+        for tool in ("ssh", "scp"):
+            (bin_dir / tool).chmod(0o755)
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+        bash = shutil.which("bash", path="/bin") or "bash"  # macOS's own bash 3.2 where there is one
+        return subprocess.run([bash, str(tmp_path / "tools" / "fetch_night.sh"), *args], capture_output=True,
+                              text=True, timeout=20, env=env, cwd=tmp_path)
+
+    def test_a_fetched_database_copy_is_kept_under_todays_date_for_the_owner_only(self, tmp_path):
+        result = self._fetch(tmp_path, {"kukistibot_server.sqlite3": b"SQLite format 3\x00rest"}, "--db")
+        assert result.returncode == 0, result.stderr
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        copy = tmp_path / "tools" / "backups" / f"kukistibot-{today}.sqlite3"
+        assert copy.read_bytes() == b"SQLite format 3\x00rest" and (copy.stat().st_mode & 0o777) == 0o600
+        assert ((tmp_path / "tools" / "backups").stat().st_mode & 0o777) == 0o700
+        assert not (tmp_path / "tools" / "logs" / "kukistibot_server.sqlite3").exists()
+
+    def test_an_empty_copy_means_none_on_the_server_yet_and_the_nights_still_arrive(self, tmp_path):
+        served = {"kukistibot_server.sqlite3": b"", "nightcheck_n1.txt": b"ok\n", "journal_n1.txt": b"a\nb\n"}
+        result = self._fetch(tmp_path, served, "n1", "2026-11-23 23:00", "2026-11-24 06:00", "--db")
+        assert result.returncode == 0, result.stderr
+        assert "no database copy on the server yet" in result.stdout
+        assert (tmp_path / "tools" / "logs" / "journal_n1.log").read_text() == "a\nb\n"
+        assert not (tmp_path / "tools" / "backups").exists()
+
+    def test_a_copy_that_is_not_sqlite_is_not_saved(self, tmp_path):
+        result = self._fetch(tmp_path, {"kukistibot_server.sqlite3": b"<html>error</html>"}, "--db")
+        assert result.returncode == 1 and "not an SQLite file" in result.stderr
+        assert not (tmp_path / "tools" / "backups").exists()
+
+    def test_the_newest_thirty_copies_stay_on_the_mac(self, tmp_path):
+        backups = tmp_path / "tools" / "backups"
+        backups.mkdir(parents=True)
+        for day in range(1, 36):
+            (backups / f"kukistibot-2026-{1 + day // 29:02d}-{1 + day % 28:02d}.sqlite3").write_text("old")
+        (backups / "keep-me.txt").write_text("not a copy")
+        result = self._fetch(tmp_path, {"kukistibot_server.sqlite3": b"SQLite format 3\x00new"}, "--db")
+        assert result.returncode == 0, result.stderr
+        dated = sorted(p.name for p in backups.glob("kukistibot-*.sqlite3"))
+        assert len(dated) == 30 and dated[-1].startswith("kukistibot-20")
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        assert f"kukistibot-{today}.sqlite3" in dated and (backups / "keep-me.txt").exists()
+
 
 class TestAutoFetch:
     """tools/auto_fetch.py: which nights the morning job fetches, and with which windows and flags."""
@@ -874,8 +953,30 @@ class TestAutoFetch:
         return code, calls
 
     @pytest.fixture(autouse=True)
-    def _no_real_waits(self):
+    def _no_real_waits(self, monkeypatch):
         self.waits = []
+        # The nights' tests: today's database copy is already here, so only the nights are fetched.
+        monkeypatch.setattr(auto_fetch, "database_copy_wanted", lambda now: False)
+
+    def test_the_database_copy_is_wanted_until_todays_is_here(self, monkeypatch, tmp_path):
+        monkeypatch.undo()
+        monkeypatch.setattr(auto_fetch, "BACKUP_DIR", str(tmp_path))
+        (tmp_path / "kukistibot-2026-11-26.sqlite3").write_text("")
+        assert auto_fetch.database_copy_wanted(self._at(27, 7, 30))
+        (tmp_path / "kukistibot-2026-11-27.sqlite3").write_text("")
+        assert not auto_fetch.database_copy_wanted(self._at(27, 7, 30))
+
+    def test_the_database_copy_rides_along_with_the_nights(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(auto_fetch, "database_copy_wanted", lambda now: True)
+        schedules = {datetime.date(2026, 11, 25): ([self._at(25, 16, 30)], [])}
+        code, calls = self._main(monkeypatch, tmp_path, schedules, self._at(27, 7, 30))
+        assert code == 0 and len(calls) == 1 and calls[0][1] == "2026-11-25_liiga" and calls[0][-1] == "--db"
+
+    def test_a_morning_without_games_still_fetches_the_database_copy(self, monkeypatch, tmp_path, capsys):
+        monkeypatch.setattr(auto_fetch, "database_copy_wanted", lambda now: True)
+        code, calls = self._main(monkeypatch, tmp_path, {}, self._at(27, 7, 30))
+        assert code == 0 and [call[1:] for call in calls] == [["--db"]]
+        assert "the database copy" in capsys.readouterr().out
 
     def test_a_journal_name_with_an_impossible_date_is_ignored(self):
         assert auto_fetch.last_fetched(["journal_2026-13-01.log", "journal_2026-11-24.log"]) == datetime.date(2026, 11, 24)

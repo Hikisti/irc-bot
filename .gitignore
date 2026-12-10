@@ -192,3 +192,4 @@ cython_debug/
 
 # Local server details for tools/fetch_night.sh (never commit)
 tools/fetch_night.conf
+tools/backups/
