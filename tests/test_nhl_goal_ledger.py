@@ -1014,6 +1014,106 @@ class TestScorerChangedAfterARenumber:
         assert nhl_command._replaced_after_move(pbp, record, ("score", self.HOME, 4, 2), {101, 102, 103}) is None
 
 
+class TestScorerChangedWhileAnotherGoalWasAway:
+    """Issue #112, second variant (2026-12-10, Anaheim at Montréal): Carlsson's 3-3 goal at 13:58 of the 3rd was
+    listed for one poll; the feed then took Montréal's 3-2 goal out for about 100 s and listed the same Anaheim goal
+    as Gauthier under a new event id, at 2-3 because the Montréal goal was missing. The channel got GOAL Carlsson
+    3-3, GOAL Gauthier 2-3, then NO GOAL Carlsson "disallowed", though the goal stood with its scorer changed
+    (official: Gauthier, 3-3, 14:07). Montréal's goal came back under a new id and Gauthier's entry moved to 3-3."""
+
+    HOME, AWAY = TestRetraction.HOME, TestRetraction.AWAY
+    _pbp, _goal, _run = TestRetraction._pbp, TestRetraction._goal, TestRetraction._run
+    _retractions, _goals = TestRetraction._retractions, TestRetraction._goals
+    SLAFKOVSKY, CARLSSON, GAUTHIER = 4, 5, 6
+
+    def _earlier(self):
+        return [self._goal(285, team=self.AWAY, home=0, away=1, scorer=1, period_number=1, time_in_period="08:35"),
+                self._goal(370, team=self.HOME, home=1, away=1, scorer=2, period_number=1, time_in_period="14:30"),
+                self._goal(675, team=self.HOME, home=2, away=1, scorer=3, period_number=2, time_in_period="12:46"),
+                self._goal(809, team=self.AWAY, home=2, away=2, scorer=7, period_number=3, time_in_period="02:51")]
+
+    def _slafkovsky(self, event_id=200):
+        return self._goal(event_id, team=self.HOME, home=3, away=2, scorer=self.SLAFKOVSKY, time_in_period="13:43")
+
+    def _carlsson(self):
+        return self._goal(201, team=self.AWAY, home=3, away=3, scorer=self.CARLSSON, time_in_period="13:58")
+
+    def _gauthier(self, home, clock):
+        return self._goal(206, team=self.AWAY, home=home, away=3, scorer=self.GAUTHIER, assist1=8,
+                          time_in_period=clock)
+
+    def _night(self, clocks=("13:58", "14:08", "14:06", "14:07"), extra=()):
+        """The feeds at the bot's ten polls from 02:24:16 UTC, every 30 s (the journal's timestamps and the
+        retraction count fix the alignment): Carlsson seen at one poll only, the probe at 20 s never saw him.
+        `clocks` are Gauthier's entry's clocks as the feed moved it, `extra` plays listed from his first poll."""
+        e = self._earlier()
+        first, second, third, last = clocks
+        return [self._pbp(*e),
+                self._pbp(*e, self._slafkovsky()), self._pbp(*e, self._slafkovsky()),
+                self._pbp(*e, self._slafkovsky(), self._carlsson()),
+                self._pbp(*e, self._slafkovsky()),
+                self._pbp(*e, self._gauthier(2, first), *extra), self._pbp(*e, self._gauthier(2, second), *extra),
+                self._pbp(*e, self._gauthier(2, third), *extra),
+                self._pbp(*e, self._slafkovsky(207), self._gauthier(2, last), *extra),
+                self._pbp(*e, self._slafkovsky(207), self._gauthier(2, last), *extra)] + \
+            [self._pbp(*e, self._slafkovsky(207), self._gauthier(3, last), *extra)] * TestRetraction.NO_REASON_MISSES
+
+    def test_the_night_as_it_happened_retracts_nothing(self, nhl_command):
+        lines = self._run(nhl_command, self._night())
+        goals = self._goals(lines)
+        assert self._retractions(lines) == []
+        assert len(goals) == 7 and f"P{self.GAUTHIER} X" in goals[-1]
+
+    def test_a_goal_gone_with_no_goal_of_its_team_near_it_is_still_retracted(self, nhl_command):
+        # Gauthier's entry 30 s of game clock after Carlsson's: a different goal, so Carlsson's was disallowed
+        lines = self._run(nhl_command, self._night(clocks=("14:28",) * 4))
+        assert len(self._retractions(lines)) == 1 and "P5 X" in self._retractions(lines)[0]
+
+    def test_a_challenge_near_the_goal_that_left_still_retracts_it(self, nhl_command):
+        challenge = stoppage_play("chlg-hm-off-side", "13:58", 3)
+        lines = self._run(nhl_command, self._night(extra=(challenge,)))
+        assert len(self._retractions(lines)) == 1 and "P5 X" in self._retractions(lines)[0]
+
+    def test_the_replacement_is_journaled(self, nhl_command, capsys):
+        self._run(nhl_command, self._night())
+        assert ("NHL: game 1: goal (team 20, 2-3) as event [206] replaces goal 13:58 3rd by P5 X, which left the "
+                "feed, same team and period, not retracting it") in capsys.readouterr().out
+
+    # -- the rule on its own ------------------------------------------------
+
+    def _record_after_carlsson_left(self, nhl_command):
+        e = self._earlier()
+        record = nhl_command._resolve_goals(self._pbp(*e, self._slafkovsky(), self._carlsson()), {})[2]
+        return nhl_command._resolve_goals(self._pbp(*e, self._slafkovsky()), record)[2]
+
+    def test_a_gone_goal_of_the_team_near_the_new_one_is_replaced(self, nhl_command):
+        record = self._record_after_carlsson_left(nhl_command)
+        pbp = self._pbp(*self._earlier())
+        assert nhl_command._replaced_nearby(pbp, record, ("score", self.AWAY, 2, 3), self._gauthier(2, "14:08"),
+                                            {285, 370, 675, 809}) == ("score", self.AWAY, 3, 3)
+
+    def test_a_goal_still_listed_is_not_replaced(self, nhl_command):
+        record = self._record_after_carlsson_left(nhl_command)
+        pbp = self._pbp(*self._earlier())
+        assert nhl_command._replaced_nearby(pbp, record, ("score", self.AWAY, 2, 3), self._gauthier(2, "13:58"),
+                                            {285, 370, 675, 809, 201}) is None
+
+    def test_a_gone_goal_of_the_other_team_is_not_replaced(self, nhl_command):
+        record = self._record_after_carlsson_left(nhl_command)
+        pbp = self._pbp(*self._earlier())
+        home_goal = self._goal(300, team=self.HOME, home=3, away=2, scorer=9, time_in_period="13:58")
+        assert nhl_command._replaced_nearby(pbp, record, ("score", self.HOME, 3, 2), home_goal,
+                                            {285, 370, 675, 809}) is None
+
+    def test_a_gone_goal_in_another_period_is_not_replaced(self, nhl_command):
+        record = self._record_after_carlsson_left(nhl_command)
+        pbp = self._pbp(*self._earlier())
+        overtime = self._goal(206, team=self.AWAY, home=2, away=3, scorer=self.GAUTHIER, period_number=4,
+                              time_in_period="13:58")
+        assert nhl_command._replaced_nearby(pbp, record, ("score", self.AWAY, 2, 3), overtime,
+                                            {285, 370, 675, 809}) is None
+
+
 class TestRunningScoresDisagree:
     """Issue #47 (2026-12-03, Toronto - Florida): the feed listed a Toronto goal at 11:58 of the 2nd (2-1) next to
     Florida's goal at 12:25 (1-2), whose running score leaves it out; the Toronto entry left 20-40 s later and the

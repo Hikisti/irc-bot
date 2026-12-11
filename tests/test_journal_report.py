@@ -578,6 +578,30 @@ class TestLevelFinal:
         assert "game 7: scores agreed again after 1 poll(s)" in text
         assert "game 7: goal (team 10, 2-1) announced after the hold" in text
 
+    def test_the_bots_own_112_nearby_line_round_trips_and_is_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play, make_pbp, roster_spot
+        nhl = NHLCommand()
+        home = goal_play(event_id=200, scoring_player_id=4, home_score=1, away_score=0, time_in_period="13:43",
+                         period_number=3)
+        first = goal_play(event_id=201, scoring_player_id=5, event_owner_team_id=20, home_score=1, away_score=1,
+                          time_in_period="13:58", period_number=3)
+        corrected = goal_play(event_id=206, scoring_player_id=6, event_owner_team_id=20, home_score=0, away_score=1,
+                              time_in_period="14:08", period_number=3)
+        roster = [roster_spot(4, "Juraj", "Slafkovsky"), roster_spot(5, "Leo", "Carlsson"),
+                  roster_spot(6, "Cutter", "Gauthier")]
+        record = {}
+        for plays in ([home, first], [home], [corrected]):
+            _, _, record = nhl._resolve_goals(make_pbp(game_id=7, plays=plays, roster=roster), record)
+        lines = [line("02:26:17", text) for text in capsys.readouterr().out.splitlines()]
+        events = [e for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        assert [e["kind"] for e in events] == ["replaced_nearby"]
+        assert (events[0]["key"], events[0]["label"], events[0]["name"]) == \
+            ("team 20, 0-1", "13:58 3rd", "Leo Carlsson")
+        text = jr.render(report(*lines))
+        assert "near its clock at another score, not retracted (#112): 1 time(s)" in text
+        assert "game 7: goal (team 20, 0-1) replaces 13:58 3rd by Leo Carlsson" in text
+
     def test_the_bots_own_112_line_round_trips_and_is_reported(self, capsys):
         from nhl_command import NHLCommand
         from tests.nhl_test_helpers import goal_play, make_pbp, roster_spot

@@ -34,6 +34,9 @@ class NHLGoalLedgerMixin:
     # many polls (about 90 s). The feed has listed a goal that never existed next to a later goal whose score leaves
     # it out, for 20-40 s (2026-10-13, 2026-12-03, #47); every contradiction the probes logged was gone within 40 s.
     CONTRADICTION_HOLD_POLLS = 3
+    # A posted goal that left the feed is taken as corrected, not disallowed, by a new goal of its team in its period
+    # within this much game clock. One corrected goal's clock moved 10 s between polls (2026-12-10, #112).
+    CORRECTED_GOAL_CLOCK_SECONDS = 15
 
     # How far before/after a removed goal's clock a challenge stoppage may
     # sit and still be taken as its explanation (seen: from 31 s before the
@@ -130,6 +133,9 @@ class NHLGoalLedgerMixin:
           - a new goal at the score an announced goal was renumbered away
             from, after the announced one left the feed: the same correction
             as a new scorer at an unchanged score, so nothing is retracted;
+          - a new goal of a posted goal's team, in its period and near its clock, after the posted one left the feed,
+            at another running score (another goal was out of the feed at the time): the same correction, so
+            nothing is retracted;
           - new goals while the listed running scores disagree: held for
             CONTRADICTION_HOLD_POLLS polls under a ("disagree",) key that
             holds no ids, then announced as usual; one that leaves while
@@ -238,6 +244,13 @@ class NHLGoalLedgerMixin:
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} replaces goal "
                       f"{posted['label']} by {posted['scorer_name']}, which moved to {self._key_text(replaced)} "
                       f"and left the feed, not retracting it")
+            nearby = None if seed or replaced is not None else self._replaced_nearby(pbp, record, key, plays[0],
+                                                                                    listed_ids)
+            if nearby is not None:
+                posted = record.pop(nearby)["posted"]
+                print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} replaces goal "
+                      f"{posted['label']} by {posted['scorer_name']}, which left the feed, same team and period, "
+                      f"not retracting it")
             entry = self._entry_to_announce(plays)
             info = None if seed else self._posted_info(pbp, entry)
             if info is not None and rec is not None and rec["posted"] is not None:
@@ -337,6 +350,28 @@ class NHLGoalLedgerMixin:
             if (rec.get("moved_from") == key and rec["posted"] is not None and not rec["retracted"]
                     and not any(i in listed_ids for i in rec["ids"])
                     and self._retraction_reason(pbp, rec["posted"]) is None):
+                return other
+        return None
+
+    def _replaced_nearby(self, pbp, record, key, goal, listed_ids):
+        """The key of a posted goal that a new goal at `key` replaces, or None: one of the same team, in the same
+        period and within CORRECTED_GOAL_CLOCK_SECONDS of its clock, that has left the feed, not yet retracted, with
+        no challenge near it. That is the feed correcting the scorer with a new entry while another goal was out of
+        the feed, so the new entry came in at another running score (2026-12-10: Carlsson at 3-3, then Gauthier at
+        2-3 while Montréal's 3-2 goal was away, #112), not a disallowed goal."""
+        period = (goal.get("periodDescriptor") or {}).get("number")
+        clock = self._clock_seconds(goal.get("timeInPeriod"))
+        if clock is None or key[0] != "score":
+            return None
+        for other, rec in record.items():
+            posted = rec["posted"]
+            if other == key or other[0] != "score" or other[1] != key[1] or rec["retracted"] or posted is None:
+                continue
+            posted_clock = self._clock_seconds(posted.get("clock"))
+            if (posted["period"] == period and posted_clock is not None
+                    and abs(posted_clock - clock) <= self.CORRECTED_GOAL_CLOCK_SECONDS
+                    and not any(i in listed_ids for i in rec["ids"])
+                    and self._retraction_reason(pbp, posted) is None):
                 return other
         return None
 
