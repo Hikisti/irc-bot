@@ -125,11 +125,12 @@ def format_brewery(brewery):
     return _line(f"Brewery: {title}", f" - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}")
 
 
-def format_trending(reply, limit=5, max_bytes=MAX_LINE_BYTES):
+def format_trending(reply, limit=3, max_bytes=MAX_LINE_BYTES):
     """The reply line for a `/beer/trending` reply: both of its lists (`macro`, `micro`; Untappd's
     "macro" holds craft beers too) merged, most check-ins first, as many of the top `limit` as fit in
-    `max_bytes`; a first entry too long on its own has its name cut, never its count. An entry without
-    a name or count is skipped. None when nothing is left."""
+    `max_bytes`, each with its link when its id is a number; a first entry too long on its own has its
+    name cut, never its count or link. An entry without a name or count is skipped. None when nothing
+    is left. Three, not five: a link is about 35 bytes, and five entries with links would pass the cap."""
     entries = []
     seen = set()
     for group in ("macro", "micro"):
@@ -148,28 +149,31 @@ def format_trending(reply, limit=5, max_bytes=MAX_LINE_BYTES):
                 continue
             brewery_name = brewery.get("brewery_name") if isinstance(brewery, dict) else None
             bid = beer.get("bid")
-            identity = bid if isinstance(bid, int) and not isinstance(bid, bool) else name
+            has_id = isinstance(bid, int) and not isinstance(bid, bool)
+            identity = bid if has_id else name
             if identity in seen:
                 continue
             seen.add(identity)
             label = f"{name} ({brewery_name})" if isinstance(brewery_name, str) and brewery_name.strip() else name
-            entries.append((count, label))
+            # The site redirects /b/<anything>/<bid> to the beer's own page, as in format_beer().
+            link = f" https://untappd.com/b/beer/{bid}" if has_id else ""
+            entries.append((count, label, link))
     entries.sort(key=lambda entry: entry[0], reverse=True)
 
     shown = []
-    for count, label in entries[:limit]:
-        candidate = shown + [f"{label} {count}"]
+    for count, label, link in entries[:limit]:
+        candidate = shown + [f"{label} {count}{link}"]
         if len(_trending_line(candidate).encode("utf-8")) > max_bytes:
             if not shown:
-                room = max_bytes - len(_trending_line([f" {count}"]).encode("utf-8"))
-                shown = [f"{cut_to_bytes(label, room)} {count}"]
+                room = max_bytes - len(_trending_line([f" {count}{link}"]).encode("utf-8"))
+                shown = [f"{cut_to_bytes(label, room)} {count}{link}"]
             break
         shown = candidate
     return _trending_line(shown) if shown else None
 
 
 def _trending_line(entries):
-    return f"Trending: {', '.join(entries)} check-ins lately {ATTRIBUTION}"
+    return f"Trending: {', '.join(entries)} (check-ins lately, via Untappd)"
 
 
 class CallBudget:

@@ -225,48 +225,58 @@ def trending_command(monkeypatch):
 
 
 class TestFormatTrending:
-    def test_both_lists_merged_most_checkins_first_top_five(self):
+    def test_both_lists_merged_most_checkins_first_top_three_with_links(self):
         reply = trending_reply(
             macro=[trending_item(379, "Radar Screen", "Moersleutel"), trending_item(340, "Guinness Draught", "Guinness"),
                    trending_item(10, "Last")],
             micro=[trending_item(624, "Light the Lamp", "Mason Ale Works"), trending_item(419, "Hollows", "The Hollows"),
                    trending_item(320, "Ein Pale Ale", "Einbecker")])["response"]
         assert format_trending(reply) == (
-            "Trending: Light the Lamp (Mason Ale Works) 624, Hollows (The Hollows) 419, Radar Screen (Moersleutel) 379, "
-            "Guinness Draught (Guinness) 340, Ein Pale Ale (Einbecker) 320 check-ins lately (via Untappd)")
+            "Trending: Light the Lamp (Mason Ale Works) 624 https://untappd.com/b/beer/624, "
+            "Hollows (The Hollows) 419 https://untappd.com/b/beer/419, "
+            "Radar Screen (Moersleutel) 379 https://untappd.com/b/beer/379 (check-ins lately, via Untappd)")
+
+    def test_more_can_be_asked_for_within_the_cap(self):
+        reply = trending_reply(micro=[trending_item(10 - i, f"B{i}") for i in range(5)])["response"]
+        assert format_trending(reply, limit=5).count("https://untappd.com/b/beer/") == 5
 
     def test_a_beer_in_both_lists_is_shown_once(self):
         reply = trending_reply(macro=[trending_item(5, "Same", bid=1)], micro=[trending_item(5, "Same", bid=1)])
-        assert format_trending(reply["response"]) == "Trending: Same (Brewery) 5 check-ins lately (via Untappd)"
+        assert format_trending(reply["response"]) == (
+            "Trending: Same (Brewery) 5 https://untappd.com/b/beer/1 (check-ins lately, via Untappd)")
 
     def test_odd_entries_are_skipped(self):
         reply = trending_reply(macro=["x", {"beer": None}, {"total_count": "5", "beer": {"beer_name": "A"}},
                                       {"total_count": True, "beer": {"beer_name": "B"}},
                                       {"total_count": 3, "beer": {"beer_name": "C", "bid": [1]}, "brewery": None},
                                       {"total_count": 2, "beer": {"beer_name": " "}}])
-        assert format_trending(reply["response"]) == "Trending: C 3 check-ins lately (via Untappd)"
+        assert format_trending(reply["response"]) == "Trending: C 3 (check-ins lately, via Untappd)"  # no id, no link
+
+    def test_a_true_or_text_id_gets_no_link(self):
+        reply = trending_reply(micro=[trending_item(5, "A", bid=True), trending_item(4, "B", bid="7")])
+        assert format_trending(reply["response"]) == "Trending: A (Brewery) 5, B (Brewery) 4 (check-ins lately, via Untappd)"
 
     @pytest.mark.parametrize("reply", [None, [], {}, {"macro": None, "micro": {"items": "x"}}, trending_reply()["response"]])
     def test_nothing_to_show_gives_none(self, reply):
         assert format_trending(reply) is None
 
     def test_the_line_stops_before_it_gets_too_long(self):
-        reply = trending_reply(micro=[trending_item(100 - i, "N" * 150) for i in range(5)])["response"]
+        reply = trending_reply(micro=[trending_item(100 - i, "N" * 120) for i in range(5)])["response"]
         line = format_trending(reply)
-        assert len(line) <= 400
-        assert line.count("N" * 150) == 2
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.count("N" * 120) == 2
 
     def test_one_overlong_entry_is_cut_but_keeps_its_count(self):
         reply = trending_reply(micro=[trending_item(4321, "N" * 500)])["response"]
         line = format_trending(reply)
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
-        assert line.endswith("... 4321 check-ins lately (via Untappd)")
+        assert line.endswith("... 4321 https://untappd.com/b/beer/4321 (check-ins lately, via Untappd)")
 
     def test_the_cap_counts_bytes_not_characters(self):
-        reply = trending_reply(micro=[trending_item(100 - i, "Ä" * 100) for i in range(5)])["response"]
+        reply = trending_reply(micro=[trending_item(100 - i, "Ä" * 80) for i in range(5)])["response"]
         line = format_trending(reply)
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
-        assert line.count("Ä" * 100) == 1
+        assert line.count("Ä" * 80) == 1
 
 
 class TestTrendingCommand:
@@ -277,8 +287,10 @@ class TestTrendingCommand:
     def test_one_call_then_from_memory(self, trending_command):
         body = trending_reply(micro=[trending_item(7, "Beer")])
         with patch.object(trending_command.session, "get", side_effect=replies(body)) as get:
-            assert trending_command.execute() == "Trending: Beer (Brewery) 7 check-ins lately (via Untappd)"
-            assert trending_command.execute() == "Trending: Beer (Brewery) 7 check-ins lately (via Untappd)"
+            assert trending_command.execute() == (
+                "Trending: Beer (Brewery) 7 https://untappd.com/b/beer/7 (check-ins lately, via Untappd)")
+            assert trending_command.execute() == (
+                "Trending: Beer (Brewery) 7 https://untappd.com/b/beer/7 (check-ins lately, via Untappd)")
         assert get.call_count == 1
         assert get.call_args.args[0] == "https://api.untappd.com/v4/beer/trending"
         assert get.call_args.kwargs["params"] == {"client_id": "test-id", "client_secret": "test-secret"}
