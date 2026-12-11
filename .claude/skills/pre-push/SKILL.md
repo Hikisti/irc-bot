@@ -94,7 +94,10 @@ pull request, so answer these from the pull request itself:
     gh pr checks N
 
 - **What it bumps.** The pip group can bump several packages in one pull request: go through each.
-  The Actions group changes `.github/workflows/`, which is the deploy pipeline.
+  The Actions group changes `.github/workflows/`, which is the deploy pipeline. A pip pull request that
+  touches anything other than the lock and `.in` files, `.github/workflows/ci-cd.yml` or
+  `tools/lock_check.py` above all, is read line by line: those run from the pull request and decide its
+  own Lock check verdict.
 - **Restart.** Read it from the files: a merge that touches `requirements.txt` restarts the bot. One
   that touches only `requirements-dev.txt` / `requirements-dev.in` (ruff, pytest) or `.github/`
   does not (`.github/needs-restart.sh`, the same safe list). Then apply step 2's games rules.
@@ -103,7 +106,10 @@ pull request, so answer these from the pull request itself:
   `!stock`, `pycoingecko` is `!crypto`, `requests` and `beautifulsoup4` are every fetch and the
   link titles. A major version bump of `requests` (or of what it pulls in for HTTP, such as
   `urllib3`) is a scoped security audit first (CLAUDE.md, "Methodology on every change").
-- **The locks.** Both locks are hashed pip-compile output. In the diff, check:
+- **The locks.** All three locks (`requirements.txt`, `requirements-dev.txt`, `requirements-tools.txt`) are
+  hashed pip-compile output. A bump of pip-tools or its dependencies in the tools lock is checked by `main`'s
+  pip-tools until it is merged, and checks every lock after that, so read its release notes as for a runtime
+  package. In the diff, check:
   - every pin keeps its `--hash` lines;
   - the header's command is unchanged;
   - a directly imported package is bumped in its `.in` file too (`requirements.in` or

@@ -46,9 +46,21 @@ jobs:
         with:
           python-version: "3.14"
 
-      # pip-tools from its own hashed lock, so the tool that checks the locks is pinned the same way (#102).
+      # pip-tools from its own hashed lock, so the tool that checks the locks is pinned the same way (#102). Off
+      # main it comes from main's lock: a pull request that bumps pip-tools is checked by the version already
+      # merged, not by the one it brings in.
       - name: Install pip-tools
-        run: 'pip install --require-hashes --only-binary=:all: -r requirements-tools.txt'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          lock=requirements-tools.txt
+          if [ "$REF" != refs/heads/main ]; then
+            git fetch --depth=1 origin refs/heads/main
+            git show FETCH_HEAD:requirements-tools.txt > "$RUNNER_TEMP/requirements-tools.txt"
+            lock="$RUNNER_TEMP/requirements-tools.txt"
+          fi
+          echo "pip-tools from $lock"
+          pip install --require-hashes --only-binary=:all: -r "$lock"
 
       # Each lock is what pip-compile writes from its .in file: a hand-edited pin, package or hash stands out,
       # however long a grouped Dependabot diff is.

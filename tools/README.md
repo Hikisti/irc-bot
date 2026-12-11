@@ -124,7 +124,9 @@ Run by CI (the `Lock check` job of `ci-cd.yml`, which the deploy waits for). It 
 scratch folder from its `.in` file, with every hash read fresh from PyPI, and fails when a lock has a line
 other than a hashed pin, a package pip-compile would not write or would add, another version, or a hash
 PyPI does not list for that version. A hash PyPI added since (a wheel uploaded after the release) is not a
-difference. It needs pip-tools from `requirements-tools.txt`, in a venv of its own:
+difference. It needs pip-tools from `requirements-tools.txt`, in a venv of its own. In CI, a run on any ref
+other than `main` takes pip-tools from `main`'s lock, so a pull request that bumps pip-tools is checked by the
+version already merged:
 
     python3.14 -m venv .venv-tools && .venv-tools/bin/pip install --require-hashes --only-binary=:all: -r requirements-tools.txt
     .venv-tools/bin/python tools/lock_check.py
