@@ -29,6 +29,9 @@ class BaseCommand:
       background thread that sends messages of its own later, the way
       LiveTrackerCommand's live trackers do). Most commands are a single
       synchronous request-and-reply and don't need this.
+    - `needs_nick` (default False): set to True only if execute() needs
+      to know who asked; it then also gets `channel=` and `nick=`
+      keyword arguments (e.g. WeatherCommand's saved city per nick).
     - `HELP` (default None): the short usage string `!help` lists for this
       command, e.g. "!stock <ticker>" - keep it to a few words, since
       every command's HELP shares one IRC line. Every user-facing command
@@ -47,6 +50,7 @@ class BaseCommand:
     ALLOW_ARGS = True
     CHANNEL_ONLY = False
     needs_irc_context = False
+    needs_nick = False
     HELP = None
 
     def execute(self, args=None, irc_bot=None, channel=None) -> str:

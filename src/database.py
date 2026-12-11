@@ -29,6 +29,14 @@ SCHEMA = (
         first_start TEXT NOT NULL,  -- the slate's first scheduled start, ISO 8601 with its offset
         seen_at TEXT NOT NULL       -- when the automatic start first read that first start
     )""",
+    """CREATE TABLE IF NOT EXISTS user_settings (
+        channel TEXT NOT NULL,   -- lower case
+        nick_key TEXT NOT NULL,  -- the nick in lower case
+        key TEXT NOT NULL,       -- what the value is for, e.g. user_settings.WEATHER
+        value TEXT NOT NULL,     -- as the user gave it
+        at TEXT NOT NULL,        -- when it was saved, ISO 8601 UTC
+        PRIMARY KEY (channel, nick_key, key)
+    )""",
 )
 
 

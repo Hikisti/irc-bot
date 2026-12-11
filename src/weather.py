@@ -4,12 +4,18 @@ from dotenv import load_dotenv
 from base_command import BaseCommand
 from http_session import DEFAULT_TIMEOUT_SECONDS, make_session
 from request_errors import format_request_error
+import user_settings
 
 class WeatherCommand(BaseCommand):
-    """Fetches current weather for a given city."""
+    """Fetches current weather for a given city, or for the city the asking nick saved in the channel."""
 
     ALIASES = ("!weather", "!w")
-    HELP = "!weather <city>"
+    HELP = "!weather <city> or set <city>"
+    needs_nick = True  # the saved city is the nick's own, in that channel
+
+    USAGE = ("Usage: !weather <city> or !weather <city>,<country> (e.g., !weather austin); "
+             "!weather set <city> saves yours for a bare !weather, !weather unset forgets it")
+    MAX_PLACE_CHARS = 100  # far longer than any place name; the value is stored and sent on as given
 
     def __init__(self):
         load_dotenv()  # Load environment variables from .env
@@ -17,12 +23,40 @@ class WeatherCommand(BaseCommand):
         self.base_url = "https://api.weatherapi.com/v1/current.json"
         self.session = make_session("KukistiBot-Weather/1.0")
 
-    def execute(self, args):
-        if not args:
-            return "Usage: !weather <city> or !weather <city>,<country> (e.g., !weather austin)"
+    def execute(self, args, channel=None, nick=None):
+        words = (args or "").split(maxsplit=1)
+        if not words:
+            saved = user_settings.get(channel, nick, user_settings.WEATHER) if channel and nick else None
+            return self._lookup(saved)[0] if saved else self.USAGE
+        if channel and nick and words[0].lower() == "set":
+            return self._save(channel, nick, words[1] if len(words) > 1 else "")
+        if channel and nick and words[0].lower() == "unset" and len(words) == 1:
+            return self._forget(channel, nick)
+        return self._lookup(args)[0]
 
+    def _save(self, channel, nick, place):
+        place = place.strip()
+        if not place:
+            return "Usage: !weather set <city> or !weather set <city>,<country>"
+        if len(place) > self.MAX_PLACE_CHARS:
+            return f"Error: a place name can be at most {self.MAX_PLACE_CHARS} characters."
+        reply, found = self._lookup(place)
+        if not found:  # only a place the weather service knows is saved, so a typo shows now and not later
+            return f"{reply} Nothing was saved."
+        if not user_settings.save(channel, nick, user_settings.WEATHER, place):
+            return f"{reply} (Error: your city could not be saved.)"
+        return f"Saved. {reply}"
+
+    def _forget(self, channel, nick):
+        deleted = user_settings.delete(channel, nick, user_settings.WEATHER)
+        if deleted is None:
+            return "Error: your saved city could not be removed."
+        return "Your saved city was removed." if deleted else "You had no saved city."
+
+    def _lookup(self, args):
+        """(the reply, whether it is the weather of a place found) for a city or `city,country`."""
         if not self.api_key:
-            return "Error: WEATHER_API_KEY is not set in environment."
+            return "Error: WEATHER_API_KEY is not set in environment.", False
 
         try:
             # Parse city and optional country
@@ -40,7 +74,7 @@ class WeatherCommand(BaseCommand):
 
             # Validate response structure
             if "location" not in data or "current" not in data:
-                return "Error: Unexpected response from weather API."
+                return "Error: Unexpected response from weather API.", False
 
             location = data["location"].get("name", "Unknown location")
             country = data["location"].get("country", "Unknown country")
@@ -57,7 +91,7 @@ class WeatherCommand(BaseCommand):
                 f"Current weather in {location}, {country}: {condition}, "
                 f"{temp_c}°C ({temp_f}°F) (feels like {feels_like_c}°C/{feels_like_f}°F). "
                 f"Wind: {wind_dir} {wind_kph / 3.6:.1f} m/s. Humidity: {humidity}%."
-            )
+            ), True
 
         except Exception as e:
-            return format_request_error(e, "Weather API")
+            return format_request_error(e, "Weather API"), False

@@ -28,7 +28,7 @@ def handler(monkeypatch, tmp_path):
 
 def replace_command(handler, alias, mock_command):
     """Swap the real command object registered for `alias` with a mock,
-    carrying over its ALIASES/ALLOW_ARGS/CHANNEL_ONLY/needs_irc_context so
+    carrying over its ALIASES/ALLOW_ARGS/CHANNEL_ONLY/needs_irc_context/needs_nick so
     CommandHandler enforces the same restrictions and dispatch shape
     against the mock - and swap every OTHER alias pointing at that same
     real instance too (e.g. !weather and !w both need to route to the
@@ -41,6 +41,7 @@ def replace_command(handler, alias, mock_command):
     mock_command.ALLOW_ARGS = real_command.ALLOW_ARGS
     mock_command.CHANNEL_ONLY = real_command.CHANNEL_ONLY
     mock_command.needs_irc_context = real_command.needs_irc_context
+    mock_command.needs_nick = real_command.needs_nick
     for other_alias, command in list(handler.commands_by_alias.items()):
         if command is real_command:
             handler.commands_by_alias[other_alias] = mock_command
@@ -55,8 +56,18 @@ class TestCommandHandler:
 
         handler.handle_command(bot, "nick", "#chan", "!weather austin")
 
-        mock_weather.execute.assert_called_once_with("austin")
+        mock_weather.execute.assert_called_once_with("austin", channel="#chan", nick="nick")
         bot.send_message.assert_called_once_with("#chan", "sunny")
+
+    def test_a_command_without_context_gets_only_its_arguments(self, handler):
+        bot = MagicMock()
+        mock_stock = MagicMock()
+        mock_stock.execute.return_value = "TSLA 1.00"
+        replace_command(handler, "!stock", mock_stock)
+
+        handler.handle_command(bot, "nick", "#chan", "!stock TSLA")
+
+        mock_stock.execute.assert_called_once_with("TSLA")
 
     def test_alias_routes_to_same_handler(self, handler):
         bot = MagicMock()
@@ -66,7 +77,7 @@ class TestCommandHandler:
 
         handler.handle_command(bot, "nick", "#chan", "!w austin")
 
-        mock_weather.execute.assert_called_once_with("austin")
+        mock_weather.execute.assert_called_once_with("austin", channel="#chan", nick="nick")
 
     def test_command_is_case_insensitive(self, handler):
         bot = MagicMock()
@@ -76,7 +87,7 @@ class TestCommandHandler:
 
         handler.handle_command(bot, "nick", "#chan", "!WEATHER austin")
 
-        mock_weather.execute.assert_called_once_with("austin")
+        mock_weather.execute.assert_called_once_with("austin", channel="#chan", nick="nick")
 
     def test_no_args_command_gets_empty_string(self, handler):
         bot = MagicMock()
@@ -251,7 +262,7 @@ class TestChannelRestriction:
 
         handler.handle_command(bot, "nick", "#pesis.fi", "!weather kokkola")
 
-        mock_weather.execute.assert_called_once_with("kokkola")
+        mock_weather.execute.assert_called_once_with("kokkola", channel="#pesis.fi", nick="nick")
         bot.send_message.assert_called_once_with("#pesis.fi", "sunny")
 
 
@@ -329,10 +340,12 @@ class TestUsageConvention:
         for command in handler._commands:
             if not command.ALLOW_ARGS or type(command).__name__ in self.ANSWERS_BARE:
                 continue
+            context = {}
             if command.needs_irc_context:
-                reply = command.execute("", irc_bot=MagicMock(), channel="#chan")
-            else:
-                reply = command.execute("")
+                context.update(irc_bot=MagicMock(), channel="#chan")
+            if command.needs_nick:  # nothing saved for the nick yet, so the bare call has no answer of its own
+                context.update(channel="#chan", nick="nick")
+            reply = command.execute("", **context)
             assert reply and reply.startswith("Usage:"), (
                 f"{type(command).__name__} answered a bare call with: {reply!r}"
             )

@@ -70,7 +70,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 
 | Command | Aliases | Args | Example |
 |---|---|---|---|
-| Weather | `!weather`, `!w` | city, or `city,country` | `!weather austin` |
+| Weather | `!weather`, `!w` | city, or `city,country`; `set <city>` saves yours for a bare `!weather` in that channel, `unset` forgets it | `!weather austin`, `!w set tampere`, `!w` |
 | Stock | `!stock` | ticker symbol | `!stock TSLA` |
 | Crypto | `!crypto` | coin name | `!crypto bitcoin` |
 | Electricity price | `!sähkö`, `!sahko` | none | `!sähkö` |

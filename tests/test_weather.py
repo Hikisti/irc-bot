@@ -3,6 +3,8 @@ from unittest.mock import patch
 import pytest
 import requests
 
+import database
+import user_settings
 from weather import WeatherCommand
 from tests.conftest import make_json_response as make_response
 
@@ -115,6 +117,110 @@ class TestWeatherCommand:
         with patch.object(weather_command.session, "get", return_value=error_response):
             result = weather_command.execute("nonexistent-city")
         assert "404" in result
+
+
+TAMPERE = {
+    "location": {"name": "Tampere", "country": "Finland"},
+    "current": {
+        "condition": {"text": "Light snow"},
+        "temp_c": -3,
+        "temp_f": 27,
+        "feelslike_c": -8,
+        "feelslike_f": 18,
+        "wind_kph": 18,
+        "wind_dir": "N",
+        "humidity": 90,
+    },
+}
+TAMPERE_REPLY = (
+    "Current weather in Tampere, Finland: Light snow, -3°C (27°F) (feels like -8°C/18°F). "
+    "Wind: N 5.0 m/s. Humidity: 90%."
+)
+
+
+class TestSavedCity:
+    """`!w set`, `!w unset` and a bare `!w`, as CommandHandler calls them (with channel and nick)."""
+
+    @pytest.fixture
+    def w(self, weather_command):
+        return lambda args, channel="#c", nick="matti": weather_command.execute(args, channel=channel, nick=nick)
+
+    def test_set_saves_a_place_the_service_found_and_shows_its_weather(self, weather_command, w):
+        with patch.object(weather_command.session, "get", return_value=make_response(TAMPERE)) as mock_get:
+            assert w("set Tampere") == f"Saved. {TAMPERE_REPLY}"
+        assert mock_get.call_args.kwargs["params"]["q"] == "Tampere"
+        assert user_settings.get("#c", "matti", user_settings.WEATHER) == "Tampere"
+
+    def test_a_bare_call_shows_the_saved_city(self, weather_command, w):
+        user_settings.save("#c", "matti", user_settings.WEATHER, "tampere, finland")
+        with patch.object(weather_command.session, "get", return_value=make_response(TAMPERE)) as mock_get:
+            assert w("") == TAMPERE_REPLY
+        assert mock_get.call_args.kwargs["params"]["q"] == "tampere,finland"
+
+    def test_the_saved_city_is_the_nicks_own_in_that_channel(self, weather_command, w):
+        user_settings.save("#c", "matti", user_settings.WEATHER, "Tampere")
+        with patch.object(weather_command.session, "get") as mock_get:
+            assert w("", nick="maija") == WeatherCommand.USAGE
+            assert w("", channel="#other") == WeatherCommand.USAGE
+        mock_get.assert_not_called()
+
+    def test_a_bare_call_with_nothing_saved_gives_usage(self, w):
+        assert w("   ") == WeatherCommand.USAGE
+
+    def test_a_city_given_is_used_even_with_one_saved(self, weather_command, w):
+        user_settings.save("#c", "matti", user_settings.WEATHER, "Oulu")
+        with patch.object(weather_command.session, "get", return_value=make_response(TAMPERE)) as mock_get:
+            assert w("tampere") == TAMPERE_REPLY
+        assert mock_get.call_args.kwargs["params"]["q"] == "tampere"
+        assert user_settings.get("#c", "matti", user_settings.WEATHER) == "Oulu"
+
+    def test_a_place_the_service_does_not_find_is_not_saved(self, weather_command, w):
+        user_settings.save("#c", "matti", user_settings.WEATHER, "Oulu")
+        with patch.object(weather_command.session, "get", return_value=make_response({}, status_code=400,
+                                                                                     reason="Bad Request")):
+            reply = w("set Tampree")
+        assert reply == "Error: Weather API returned HTTP 400 Bad Request. Nothing was saved."
+        assert user_settings.get("#c", "matti", user_settings.WEATHER) == "Oulu"
+
+    def test_set_without_a_place_gives_its_usage(self, weather_command, w):
+        with patch.object(weather_command.session, "get") as mock_get:
+            assert w("set").startswith("Usage: !weather set <city>")
+            assert w("SET   ").startswith("Usage: !weather set <city>")
+        mock_get.assert_not_called()
+
+    def test_a_place_name_too_long_is_refused_before_any_lookup(self, weather_command, w):
+        with patch.object(weather_command.session, "get") as mock_get:
+            assert w("set " + "a" * 101).startswith("Error: a place name can be at most 100 characters")
+        mock_get.assert_not_called()
+        assert user_settings.get("#c", "matti", user_settings.WEATHER) is None
+
+    def test_unset_forgets_the_saved_city(self, w):
+        user_settings.save("#c", "matti", user_settings.WEATHER, "Oulu")
+        assert w("unset") == "Your saved city was removed."
+        assert user_settings.get("#c", "matti", user_settings.WEATHER) is None
+        assert w("unset") == "You had no saved city."
+
+    def test_without_a_nick_set_is_an_ordinary_lookup(self, weather_command):
+        with patch.object(weather_command.session, "get", return_value=make_response(TAMPERE)) as mock_get:
+            weather_command.execute("set tampere")
+        assert mock_get.call_args.kwargs["params"]["q"] == "set tampere"
+
+
+class TestSavedCityUnreachableDatabase:
+    @pytest.fixture
+    def w(self, weather_command, monkeypatch, tmp_path):
+        monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "missing-dir" / "db.sqlite3"))
+        return lambda args: weather_command.execute(args, channel="#c", nick="matti")
+
+    def test_a_bare_call_gives_usage(self, w):
+        assert w("") == WeatherCommand.USAGE
+
+    def test_set_still_shows_the_weather_and_says_it_was_not_saved(self, weather_command, w):
+        with patch.object(weather_command.session, "get", return_value=make_response(TAMPERE)):
+            assert w("set Tampere") == f"{TAMPERE_REPLY} (Error: your city could not be saved.)"
+
+    def test_unset_says_it_failed(self, w):
+        assert w("unset") == "Error: your saved city could not be removed."
 
 
 def test_the_api_is_called_over_https(weather_command):

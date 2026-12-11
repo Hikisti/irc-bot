@@ -132,10 +132,12 @@ class CommandHandler:
                 irc_bot.send_message(channel, f"Usage: {command} (takes no arguments)")
                 return
 
+            context = {}
             if getattr(main_command, "needs_irc_context", False) is True:
-                response = main_command.execute(args, irc_bot=irc_bot, channel=channel)
-            else:
-                response = main_command.execute(args)
+                context.update(irc_bot=irc_bot, channel=channel)
+            if getattr(main_command, "needs_nick", False) is True:
+                context.update(channel=channel, nick=nick)
+            response = main_command.execute(args, **context)
 
             if response:
                 irc_bot.send_message(channel, response)  # Send response to IRC

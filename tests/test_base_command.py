@@ -7,6 +7,9 @@ class TestBaseCommand:
     def test_needs_irc_context_defaults_to_false(self):
         assert BaseCommand.needs_irc_context is False
 
+    def test_needs_nick_defaults_to_false(self):
+        assert BaseCommand.needs_nick is False
+
     def test_aliases_defaults_to_empty(self):
         assert BaseCommand.ALIASES == ()
 
