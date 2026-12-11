@@ -115,3 +115,10 @@ class TestWeatherCommand:
         with patch.object(weather_command.session, "get", return_value=error_response):
             result = weather_command.execute("nonexistent-city")
         assert "404" in result
+
+
+def test_the_api_is_called_over_https(weather_command):
+    # The key is a query parameter: over plain http it went out unencrypted with every lookup.
+    with patch.object(weather_command.session, "get", return_value=make_response({})) as mock_get:
+        weather_command.execute("austin")
+    assert mock_get.call_args.args[0].startswith("https://")

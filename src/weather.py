@@ -14,7 +14,7 @@ class WeatherCommand(BaseCommand):
     def __init__(self):
         load_dotenv()  # Load environment variables from .env
         self.api_key = os.getenv("WEATHER_API_KEY")
-        self.base_url = "http://api.weatherapi.com/v1/current.json"
+        self.base_url = "https://api.weatherapi.com/v1/current.json"
         self.session = make_session("KukistiBot-Weather/1.0")
 
     def execute(self, args):
