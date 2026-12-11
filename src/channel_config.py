@@ -22,18 +22,22 @@ class ChannelRule:
     only: tuple | None = None
     link_titles: bool = True
     link_penalties: bool = True
+    link_reposts: bool = True
 
 
 class ChannelConfig:
-    def __init__(self, rules, debug_channel, default_commands, default_link_titles, default_link_penalties):
+    def __init__(self, rules, debug_channel, default_commands, default_link_titles, default_link_penalties,
+                 default_link_reposts=True):
         self.rules = rules  # {channel as written: ChannelRule}, in file order
         self.debug_channel = debug_channel
         self.default_commands = frozenset(default_commands)
         self.default_link_titles = default_link_titles
         self.default_link_penalties = default_link_penalties
+        self.default_link_reposts = default_link_reposts
         self._commands = {}
         self._link_titles = {}
         self._link_penalties = {}
+        self._link_reposts = {}
         for channel, rule in rules.items():
             if rule.only is not None:
                 commands = set(rule.only)
@@ -42,6 +46,7 @@ class ChannelConfig:
             self._commands[channel.lower()] = frozenset(commands)
             self._link_titles[channel.lower()] = rule.link_titles
             self._link_penalties[channel.lower()] = rule.link_penalties
+            self._link_reposts[channel.lower()] = rule.link_reposts
 
     @property
     def channels(self):
@@ -59,6 +64,9 @@ class ChannelConfig:
 
     def link_penalties(self, channel) -> bool:
         return self._link_penalties.get((channel or "").lower(), self.default_link_penalties)
+
+    def link_reposts(self, channel) -> bool:
+        return self._link_reposts.get((channel or "").lower(), self.default_link_reposts)
 
 
 def load(commands, path=CONFIG_FILE):
@@ -100,7 +108,7 @@ def parse(data, commands):
     _only_keys(data, {"default", "debug", "channels"}, "the file")
 
     default = _table(data.get("default", {}), "[default]")
-    _only_keys(default, {"commands", "link_titles", "link_penalties"}, "[default]")
+    _only_keys(default, {"commands", "link_titles", "link_penalties", "link_reposts"}, "[default]")
     default_spec = default.get("commands", GENERAL)
     if default_spec == GENERAL:
         default_commands = set(main_aliases) - channel_only
@@ -112,6 +120,7 @@ def parse(data, commands):
                 " add it in the channels that should have it")
     default_link_titles = switch(default, "link_titles", "[default]", True)
     default_link_penalties = switch(default, "link_penalties", "[default]", True)
+    default_link_reposts = switch(default, "link_reposts", "[default]", True)
 
     debug = _table(data.get("debug"), "[debug]")
     _only_keys(debug, {"channel"}, "[debug]")
@@ -128,7 +137,7 @@ def parse(data, commands):
             raise ChannelConfigError(f"{where}: listed twice (channel names ignore case)")
         seen.add(channel.lower())
         entry = _table(entry, where)
-        _only_keys(entry, {"add", "remove", "only", "link_titles", "link_penalties"}, where)
+        _only_keys(entry, {"add", "remove", "only", "link_titles", "link_penalties", "link_reposts"}, where)
         if "only" in entry and ({"add", "remove"} & set(entry)):
             raise ChannelConfigError(f"{where}: `only` replaces the default set, so it cannot go with add/remove")
         rules[channel] = ChannelRule(
@@ -137,8 +146,10 @@ def parse(data, commands):
             only=names(entry["only"], f"{where} only") if "only" in entry else None,
             link_titles=switch(entry, "link_titles", where, default_link_titles),
             link_penalties=switch(entry, "link_penalties", where, default_link_penalties),
+            link_reposts=switch(entry, "link_reposts", where, default_link_reposts),
         )
-    return ChannelConfig(rules, debug_channel, default_commands, default_link_titles, default_link_penalties)
+    return ChannelConfig(rules, debug_channel, default_commands, default_link_titles, default_link_penalties,
+                         default_link_reposts)
 
 
 def _table(value, where):

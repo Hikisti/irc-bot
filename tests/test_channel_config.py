@@ -61,6 +61,9 @@ class TestTheRealFile:
     def test_link_penalties_are_on_everywhere(self, handler):
         assert all(handler.link_penalties_allowed(c) for c in (*self.JOINED, "#bottest123"))
 
+    def test_repost_notices_are_on_everywhere(self, handler):
+        assert all(handler.link_reposts_allowed(c) for c in (*self.JOINED, "#bottest123"))
+
     def test_the_live_trackers_and_the_calendar_are_the_channel_only_commands(self, handler):
         assert {c.ALIASES[0] for c in handler._commands if c.CHANNEL_ONLY} == set(self.CHANNEL_ONLY)
 
@@ -70,7 +73,7 @@ class TestRules:
         rules = config({"#a": {}})
         assert rules.allows("!weather", "#a") and rules.allows("!stock", "#a")
         assert not rules.allows("!liiga", "#a")
-        assert rules.link_titles("#a") and rules.link_penalties("#a")
+        assert rules.link_titles("#a") and rules.link_penalties("#a") and rules.link_reposts("#a")
 
     def test_add_brings_a_channel_only_command_in(self):
         rules = config({"#a": {"add": ["!liiga"]}, "#b": {}})
@@ -109,6 +112,16 @@ class TestRules:
         assert rules.link_penalties("#a") and not rules.link_penalties("#b")
         assert not rules.link_penalties("#debug")
 
+    def test_a_channel_can_turn_repost_notices_off(self):
+        rules = config({"#a": {"link_reposts": False}, "#b": {}})
+        assert not rules.link_reposts("#a") and rules.link_penalties("#a") and rules.link_titles("#a")
+        assert rules.link_reposts("#b")
+
+    def test_repost_notices_off_by_default_and_on_in_one_channel(self):
+        rules = config({"#a": {"link_reposts": True}, "#b": {}}, default={"link_reposts": False})
+        assert rules.link_reposts("#a") and not rules.link_reposts("#b")
+        assert not rules.link_reposts("#debug")
+
     def test_channel_names_ignore_case(self):
         rules = config({"#A": {"add": ["!liiga"], "link_titles": False}})
         assert rules.allows("!liiga", "#a") and not rules.link_titles("#a")
@@ -135,6 +148,8 @@ class TestMistakesFailLoudly:
         ({"#a": {"link_titles": "no"}}, None, "link_titles must be true or false"),
         ({"#a": {"link_penalties": 1}}, None, "link_penalties must be true or false"),
         ({"#a": {}}, {"link_penalties": "yes"}, "link_penalties must be true or false"),
+        ({"#a": {"link_reposts": "no"}}, None, "link_reposts must be true or false"),
+        ({"#a": {}}, {"link_reposts": 0}, "link_reposts must be true or false"),
         ({"a": {}}, None, "'a' is not a channel name"),
         ({"#a": {}, "#A": {}}, None, "listed twice"),
         ({}, None, "no channels"),

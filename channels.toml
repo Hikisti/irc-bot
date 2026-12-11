@@ -12,6 +12,7 @@
 commands = "general"   # every command that is not channel-only; or a list of commands
 link_titles = true     # a posted link gets its page title
 link_penalties = true  # a very long or split link gets a 2+2 or 5+20 penalty
+link_reposts = true    # a link someone else posted in the channel within a day gets "Wanha!"
 
 [debug]                # the one channel `irc_bot.py --debug` joins, with the default set
 channel = "#bottest123"
@@ -30,8 +31,9 @@ add = ["!superpesis", "!ykkospesis"]
 [channels."#nhl.fi"]
 add = ["!nhl"]
 
-# A channel with its own set, no link titles and no link penalties:
+# A channel with its own set, no link titles, no link penalties and no repost notices:
 # [channels."#example"]
 # only = ["!liiga", "!nhl", "!stock", "!crypto"]
 # link_titles = false
 # link_penalties = false
+# link_reposts = false

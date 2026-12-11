@@ -1,3 +1,4 @@
+import datetime
 import os
 import socket
 import sys
@@ -236,6 +237,54 @@ class TestLinkPenaltiesRouting:
     def test_a_command_with_a_long_link_draws_no_penalty(self, bot):
         bot.command_handler.handle_command = MagicMock()
         bot.process_message(f":alice!a@host PRIVMSG #nakkimuusi :!imdb {self.LONG_URL}")
+        assert self.sent(bot) == []
+
+
+class TestLinkRepostsRouting:
+    """process_message() hands a channel message that is not a command to the repost notices, after the
+    penalty and before the title fetcher, where the channel has them on."""
+
+    @pytest.fixture(autouse=True)
+    def channels(self, bot):
+        bot.channels = ["#quiet", "#nakkimuusi"]
+        bot.command_handler.channel_config = parse_channels({
+            "debug": {"channel": "#bottest123"},
+            "channels": {"#quiet": {"link_reposts": False}, "#nakkimuusi": {}},
+        }, bot.command_handler._commands)
+        bot._sender = MagicMock()
+        bot.url_fetcher = MagicMock()
+
+    def sent(self, bot):
+        return [c.args[0] for c in bot._sender.send.call_args_list]
+
+    def post(self, bot, nick, channel, text, minutes_later):
+        import link_reposts
+        when = datetime.datetime(2026, 12, 11, 12, 0, tzinfo=datetime.UTC) + datetime.timedelta(minutes=minutes_later)
+        real_check = link_reposts.check
+        with patch.object(link_reposts, "check", lambda c, n, m: real_check(c, n, m, now=when)):
+            bot.process_message(f":{nick}!a@host PRIVMSG {channel} :{text}")
+
+    def test_someone_elses_repost_gets_the_notice_before_its_title(self, bot):
+        self.post(bot, "maija", "#nakkimuusi", "katso https://yle.fi/a/1", 0)
+        order = MagicMock()
+        bot._sender.send.side_effect = lambda *a, **k: order("notice")
+        bot.url_fetcher.submit.side_effect = lambda *a: order("title")
+        self.post(bot, "matti", "#nakkimuusi", "https://yle.fi/a/1/", 90)
+        assert self.sent(bot) == ["PRIVMSG #nakkimuusi :Wanha! maija linkitti tämän 1 h sitten."]
+        assert [c.args[0] for c in order.call_args_list] == ["notice", "title"]
+        # a stale notice is dropped from the shared send queue, as a link title is
+        assert bot._sender.send.call_args.kwargs["max_wait"] == 60
+
+    def test_no_notice_where_the_channel_turned_them_off(self, bot):
+        self.post(bot, "maija", "#quiet", "https://yle.fi/a/1", 0)
+        self.post(bot, "matti", "#quiet", "https://yle.fi/a/1", 90)
+        assert self.sent(bot) == []
+        assert bot.url_fetcher.submit.call_count == 2
+
+    def test_a_command_with_a_link_is_not_recorded(self, bot):
+        bot.command_handler.handle_command = MagicMock()
+        self.post(bot, "maija", "#nakkimuusi", "!imdb https://www.imdb.com/title/tt0111161/", 0)
+        self.post(bot, "matti", "#nakkimuusi", "https://www.imdb.com/title/tt0111161/", 90)
         assert self.sent(bot) == []
 
 class TestSendRaw:

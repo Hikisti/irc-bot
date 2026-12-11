@@ -396,11 +396,22 @@ deploy leaves it alone). `!jäähyt` gives the channel's top five by penalty min
 gives one nick's, with the date of the latest. Nicks are counted regardless of case; a changed nick starts
 from zero.
 
+A link that someone else posted in the same channel within the last 24 hours gets a repost notice naming who
+posted it first and how long ago: `Wanha! maija linkitti tämän 3 h sitten.` It doesn't count as a repost if
+the same nick posts their own link again, or if the first post was less than 10 minutes ago. Two links count as
+the same if they differ only in http/https, the case of the host, a `www.` or `m.` prefix, a trailing slash,
+the `#` part, tracking parameters (`utm_*`, `fbclid`, `si` and the like) or the order of the other parameters;
+`youtu.be/<id>`, `youtube.com/watch?v=<id>` and `youtube.com/shorts/<id>` are the same video. A message gets
+at most one notice, and only its first three links are looked at, as for titles. A channel gets at most one
+notice a minute (links posted meanwhile are still remembered), and a notice still waiting to be sent after a
+minute is dropped, as a title is. The first post of each link
+is kept in the same SQLite file for 24 hours and then deleted.
+
 ## Channels
 
 The bot joins the channels below, and which commands work in each is set in `channels.toml` at the
 repository root. Every channel gets the default set: every command in the [commands table](#commands)
-except the live trackers and `!joulukalenteri`, plus link titles and link penalties. Those are channel-only: one works only in a
+except the live trackers and `!joulukalenteri`, plus link titles, link penalties and repost notices. Those are channel-only: one works only in a
 channel that adds it, and typing it elsewhere is silently ignored. `!help` lists what works in the
 channel it is asked in.
 
@@ -413,7 +424,7 @@ channel it is asked in.
 | `#nhl.fi` | `!nhl` |
 
 A channel can also remove commands from the default set, have its own set instead, or turn link
-titles or link penalties off (`channels.toml` shows how). No channel does now.
+titles, link penalties or repost notices off (`channels.toml` shows how). No channel does now.
 
 A mistake in `channels.toml` (an unknown command, a typo in a key) stops the bot at startup with a
 message naming it; the tests load the file, so CI catches it before a deploy.

@@ -37,6 +37,13 @@ SCHEMA = (
         at TEXT NOT NULL,        -- when it was saved, ISO 8601 UTC
         PRIMARY KEY (channel, nick_key, key)
     )""",
+    """CREATE TABLE IF NOT EXISTS link_posts (
+        channel TEXT NOT NULL,   -- lower case
+        url_key TEXT NOT NULL,   -- link_reposts.normalize() of the link
+        nick TEXT NOT NULL,      -- who posted it first, as written
+        at TEXT NOT NULL,        -- when, ISO 8601 UTC; rows older than link_reposts.RETENTION are deleted
+        PRIMARY KEY (channel, url_key)
+    )""",
 )
 
 

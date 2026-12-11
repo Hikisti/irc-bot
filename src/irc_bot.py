@@ -12,6 +12,7 @@ from command_handler import CommandHandler
 from joulukalenteri import STATE_FILE as JOULUKALENTERI_STATE_FILE
 from joulukalenteri import JoulukalenteriPoster
 import penalty_stats
+import link_reposts
 from link_penalty import LinkPenalties, reply as penalty_reply
 from send_queue import PacedSender
 from url_fetcher import URLFetcher
@@ -52,6 +53,7 @@ class IrcBot:
         self.channels = channels if channels else [self.command_handler.channel_config.debug_channel]
         self.url_fetcher = URLFetcher(self)  # Initialize URL fetcher
         self.link_penalties = LinkPenalties()
+        self.repost_notices = link_reposts.RepostNotices()
         self.auto_starter = None
         self.joulukalenteri_poster = None
         self.channel_state = ChannelState()  # op and topic in each channel, from what the server says
@@ -320,6 +322,10 @@ class IrcBot:
                 if level:
                     self.send_message(channel, penalty_reply(nick, level))
                     penalty_stats.record(channel, nick, level)
+            if self.command_handler.link_reposts_allowed(channel):
+                repost = self.repost_notices.check(channel, nick, msg)
+                if repost:
+                    self.send_message(channel, repost, max_wait=link_reposts.NOTICE_MAX_WAIT_SECONDS)
             if self.command_handler.url_titles_allowed(channel):  # Check for URLs in messages
                 self.url_fetcher.submit(nick, channel, msg)
     
