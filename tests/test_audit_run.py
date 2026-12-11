@@ -258,3 +258,68 @@ def test_the_quick_critics_work_is_deferred_and_closing_marks_the_run_complete(r
         (pathlib.Path(run) / name).write_text("x")
     audit_run.close(run, skill_dir=skill, check=False)
     assert json.loads((pathlib.Path(run) / "run-metadata.json").read_text())["run_status"] == "complete"
+
+
+def test_init_on_an_uncommitted_change_takes_its_files_as_the_scope(tmp_path, skill, monkeypatch):
+    answers = {("rev-parse", "--short", "HEAD"): "abc1234", ("log", "--format=%h %s", "HEAD..HEAD"): "",
+               ("diff", "--name-only", "HEAD..HEAD"): "", ("status", "--porcelain"): " M src/x.py\n?? src/new.py",
+               ("diff", "--name-only", "HEAD"): "src/x.py\nREADME.md", ("ls-files", "--others", "--exclude-standard"): "src/new.py"}
+    monkeypatch.setattr(audit_run, "git", lambda *a: answers[a])
+    path = audit_run.init("HEAD", "HEAD", "the change", root=str(tmp_path / "runs"), skill_dir=skill)
+    meta = json.loads((pathlib.Path(path) / "run-metadata.json").read_text())
+    assert meta["scope_paths"] == ["README.md", "src/new.py", "src/x.py"]
+    assert meta["source_ref"]["uncommitted_paths"] == ["README.md", "src/new.py", "src/x.py"]
+    line = audit_run.change_line(meta)
+    assert "against the worktree, uncommitted" in line and "src/new.py" in line
+
+
+def test_a_committed_change_is_described_by_its_commits(run):
+    meta = json.loads((pathlib.Path(run) / "run-metadata.json").read_text())
+    assert meta["source_ref"]["uncommitted_paths"] == []
+    assert "`git diff base1 abc1234`" in audit_run.change_line(meta)
+
+
+@pytest.mark.parametrize("value, problem", [
+    ("ATTACK-CLASSES.md#Business logic", None),
+    ("x" * 1025, "over 1024"),
+    (" padded", "whitespace"),
+    ("a​b", "control, format"),
+    ("", "empty"),
+    (None, "empty"),
+    ("é", "NFC"),
+])
+def test_ref_problem_mirrors_the_validator(value, problem):
+    found = audit_run.ref_problem(value)
+    assert (found is None) if problem is None else (problem in found)
+
+
+def critic_ready(run, skill):
+    owners = audit_run.prompts(run, skill_dir=skill, check=False)
+    save_results(run, {"hunt-a": result(owners["hunt-a"]), "hunt-b": result(owners["hunt-b"])})
+    audit_run.record(run, skill_dir=skill, check=False)
+    return pathlib.Path(run) / "coverage-ledger.json"
+
+
+def test_a_critic_unit_with_a_bad_reference_is_named_and_leaves_the_ledger_alone(run, skill):
+    ledger = critic_ready(run, skill)
+    before = ledger.read_text()
+    critic_says = {"missing_units": [{"surface": "s2", "boundary": "b2", "attack_class": "whether " * 200}],
+                   "reassign_ids": []}
+    (pathlib.Path(run) / "critic-final.json").write_text(json.dumps(critic_says))
+    with pytest.raises(audit_run.AuditError, match="missing unit 1's attack_class.*over 1024"):
+        audit_run.apply_critic(run, skill_dir=skill, check=False)
+    assert ledger.read_text() == before
+
+
+def test_a_ledger_the_validator_refuses_is_restored(run, skill, monkeypatch):
+    ledger = critic_ready(run, skill)
+    before = ledger.read_text()
+    (pathlib.Path(run) / "critic-final.json").write_text(json.dumps(
+        {"missing_units": [{"surface": "s2", "boundary": "b2", "attack_class": "c2"}], "reassign_ids": []}))
+
+    def refuse(run_dir, what, skill_dir):
+        raise audit_run.AuditError("coverage-ledger.json does not validate")
+    monkeypatch.setattr(audit_run, "validate", refuse)
+    with pytest.raises(audit_run.AuditError, match="restored as it was"):
+        audit_run.apply_critic(run, skill_dir=skill, check=True)
+    assert ledger.read_text() == before

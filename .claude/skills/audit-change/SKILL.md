@@ -24,8 +24,10 @@ games. This Mac has no OS-enforced sandbox, so no agent runs repository code, an
     python3 $S init --base <the commit before the change> --scope "<one line: what the change is>"
 
 It makes the next `run-N`, writes `run-metadata.json` (commits, changed paths, dirty or not, the prior
-runs and the ledger to carry), and extracts the schema branches. Then edit `run-metadata.json`'s
-`source_ref.note`: what is pushed or deployed, and what any uncommitted change is.
+runs and the ledger to carry), and extracts the schema branches. For a change audited before it is
+committed (`--base HEAD`), the worktree's changed and untracked files are the scope, and the agents'
+prompts tell them to read the worktree diff. Then edit `run-metadata.json`'s `source_ref.note`: what is
+pushed or deployed, and what any uncommitted change is.
 
 ## 2. Write `architecture.md` and `units.json`
 
@@ -74,7 +76,9 @@ reviewed files become what its checks cite; anything else a hunter listed is not
     python3 $S critic <run-dir>
 
 Launch it (`Explore` is enough: it only reads), save its JSON as `critic-final.json`, then
-`python3 $S apply-critic <run-dir>`. In the quick profile its missing units and reassignments become
+`python3 $S apply-critic <run-dir>`. If a missing unit's `surface`, `boundary` or `attack_class` is not a
+canonical reference (a whole question instead of a name, say), it stops and names the field, with the
+ledger untouched: move the text into that unit's `reason`, put a short name in its place, and run it again. In the quick profile its missing units and reassignments become
 `deferred`, never a second wave: say so in the report.
 
 ## 5. Verify each candidate

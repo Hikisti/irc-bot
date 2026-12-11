@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.parse
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -44,6 +45,26 @@ def enc(text):
 
 def coverage_id(refs):
     return "::".join(enc(refs[k]) for k in ("surface", "boundary", "subsystem", "attack_class"))
+
+
+MAX_REF_CHARS = 1024
+
+
+def ref_problem(value):
+    """Why `value` is not a canonical reference the ledger validator accepts (its isCanonicalRef), or None."""
+    if not isinstance(value, str) or not value:
+        return "empty or not text"
+    if len(value) > MAX_REF_CHARS:
+        return f"{len(value)} characters, over {MAX_REF_CHARS}: name the object, put the question in the reason"
+    if value.strip() != value:
+        return "leading or trailing whitespace"
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value):
+        return "a control, format or line-separator character"
+    if not any(not c.isspace() for c in value):
+        return "only whitespace"
+    if unicodedata.normalize("NFC", value) != value:
+        return "not in Unicode NFC form"
+    return None
 
 
 # --- the generic skill's text -----------------------------------------------------------------------------
@@ -171,6 +192,13 @@ def init(base, head, scope, root=RUNS_ROOT, skill_dir=SKILL_DIR):
     commits = git("log", "--format=%h %s", f"{base}..{head}").splitlines()
     paths = git("diff", "--name-only", f"{base}..{head}").splitlines()
     dirty = bool(git("status", "--porcelain"))
+    # A change audited before it is committed lives only in the worktree: its files are the scope too.
+    uncommitted = []
+    if dirty:
+        tracked = git("diff", "--name-only", "HEAD").splitlines()
+        untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+        uncommitted = sorted(set(tracked) | set(untracked))
+        paths = sorted(set(paths) | set(uncommitted))
     for verdict, text in schema_branches(skill_dir).items():
         write(run, f"schema-{verdict}.json", text + "\n")
     prior = [os.path.join(root, f"run-{n}") for n in numbers]
@@ -178,8 +206,9 @@ def init(base, head, scope, root=RUNS_ROOT, skill_dir=SKILL_DIR):
         "run_id": f"irc-bot-{os.path.basename(run)}",
         "repo": "Hikisti/irc-bot",
         "target": REPO,
-        "source_ref": {"commit": head_sha, "base": base, "dirty": dirty,
-                       "commits": commits, "note": "fill in: what is pushed or deployed, what the dirty change is"},
+        "source_ref": {"commit": head_sha, "base": base, "dirty": dirty, "commits": commits,
+                       "uncommitted_paths": uncommitted,
+                       "note": "fill in: what is pushed or deployed, what the dirty change is"},
         "profile": "quick",
         "scope": scope,
         "scope_paths": paths,
@@ -203,7 +232,7 @@ def init(base, head, scope, root=RUNS_ROOT, skill_dir=SKILL_DIR):
         print(f"  {line}")
     print("changed paths:")
     for path in paths:
-        print(f"  {path}")
+        print(f"  {path}{' (uncommitted)' if path in uncommitted else ''}")
     if dirty:
         print("note: the worktree has uncommitted changes; say in run-metadata.json what they are")
     return run
@@ -266,6 +295,10 @@ Do not edit the target repository. Do not write anywhere except your scratch dir
 
 def change_line(meta):
     ref = meta["source_ref"]
+    if ref.get("uncommitted_paths"):
+        return (f"{meta['target']} (at {ref['commit']}; the reviewed change is `git diff {ref['base']}` against the "
+                f"worktree, uncommitted, plus the untracked files among {', '.join(ref['uncommitted_paths'])}: "
+                f"{meta['scope']})")
     return (f"{meta['target']} (at {ref['commit']}; the reviewed change is `git diff {ref['base']} {ref['commit']}`: "
             f"{meta['scope']})")
 
@@ -412,6 +445,14 @@ def apply_critic(run, skill_dir=SKILL_DIR, check=True):
     """Quick profile: the final critic's accepted work is recorded as deferred, never hunted in this run."""
     units = load(run, "coverage-ledger.json")
     verdict = load(run, "critic-final.json")
+    for i, m in enumerate(verdict.get("missing_units", []), 1):
+        for field in ("surface", "boundary", "attack_class"):
+            problem = ref_problem(m.get(field))
+            if problem:
+                raise AuditError(f"critic-final.json: missing unit {i}'s {field} is not a canonical reference "
+                                 f"({problem}); fix it there and run apply-critic again (the ledger is unchanged)")
+    with open(os.path.join(run, "coverage-ledger.json"), encoding="utf-8") as f:
+        before = f.read()
     by_id = {u["coverage_id"]: u for u in units}
     reason = "quick_profile_final_critic"
     for cid in verdict.get("reassign_ids", []):
@@ -438,10 +479,15 @@ def apply_critic(run, skill_dir=SKILL_DIR, check=True):
         by_id[cid] = unit
     units.sort(key=lambda u: u["coverage_id"])
     save(run, "coverage-ledger.json", units)
+    if check:
+        try:
+            validate(run, "ledger", skill_dir)
+        except AuditError:
+            write(run, "coverage-ledger.json", before)
+            raise AuditError("the ledger with the critic's work does not validate (see above); "
+                             "coverage-ledger.json is restored as it was") from None
     print(f"critic: {len(verdict.get('missing_units', []))} missing unit(s) and "
           f"{len(verdict.get('reassign_ids', []))} reassignment(s) recorded as deferred")
-    if check:
-        validate(run, "ledger", skill_dir)
 
 
 def verifier(run, fingerprint, skill_dir=SKILL_DIR):
