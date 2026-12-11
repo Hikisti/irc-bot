@@ -1,7 +1,7 @@
 """A daily copy of the bot's SQLite database, made on the server by a systemd timer (DEPLOY.md).
 
 The database (src/database.py) is the only state the bot cannot rebuild: the all-time link penalty
-statistics. A deploy leaves it alone, but nothing else keeps a copy. This makes one with SQLite's own
+statistics (and the trackers' last stops, which only matter for a day). A deploy leaves it alone, but nothing else keeps a copy. This makes one with SQLite's own
 backup API, which gives a consistent copy while the bot keeps writing (a plain file copy can catch a
 write halfway), checks the copy with `PRAGMA integrity_check`, and keeps the newest KEEP dated copies in
 tools/backups/ plus LATEST, the one the Mac's morning fetch reads (fetch_night.sh --db). The copies hold

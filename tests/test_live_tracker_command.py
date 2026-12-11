@@ -535,6 +535,24 @@ class TestAutomaticStart:
         tracker._stop("#chan")
         assert tracker.last_stopped("#chan") is None
 
+    def test_a_stop_is_remembered_after_a_restart(self, tracker):
+        tracker._start(MagicMock(), "#chan")
+        tracker._stop("#chan")
+        stopped_at = tracker.last_stopped("#chan")
+        assert MinimalTracker().last_stopped("#chan") == stopped_at  # a new process reads it back
+
+    def test_a_stop_with_nothing_running_is_not_saved_either(self, tracker):
+        tracker._stop("#chan")
+        assert MinimalTracker().last_stopped("#chan") is None
+
+    def test_a_stop_is_still_made_when_it_cannot_be_saved(self, tracker, monkeypatch, tmp_path, capsys):
+        import database
+        monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "missing-dir" / "db.sqlite3"))
+        tracker._start(MagicMock(), "#chan")
+        assert tracker._stop("#chan") == "Stopped live Test tracking."
+        assert tracker.last_stopped("#chan") is not None
+        assert "Tracker memory: failed to record a stop" in capsys.readouterr().out
+
     def test_first_start_is_the_earliest_usable_one(self, tracker):
         tracker.START_TIME_KEY = "start"
         items = {1: {"start": "2026-11-14T17:00:00Z"}, 2: {"start": "2026-11-14T15:00:00Z"}, 3: {"start": "x"}}

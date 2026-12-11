@@ -109,7 +109,8 @@ the tracker by the scheduled start of the day's first game, the bot starts it th
 same `start` and its guards, and the channel sees the usual "Tracking N games" line. It does so once
 a day: not again after the tracker has ended, and not after someone has used `stop` that day. A
 start that finds nothing to track says so in the bot's log only. After a restart during the games,
-the tracker comes back on its own.
+the tracker comes back on its own, except in a channel where someone used `stop` that day: the bot
+keeps that across a restart.
 
 For `!liiga start` and `!nhl start`, the "Tracking N games" reply also shows the current score of
 any game already underway, e.g. `Tracking 3 NHL game(s) today: 00:00 CAR 0-1 FLA (final) | 02:00

@@ -18,6 +18,17 @@ SCHEMA = (
         at TEXT NOT NULL         -- when it was posted, ISO 8601 UTC
     )""",
     "CREATE INDEX IF NOT EXISTS link_penalties_by_nick ON link_penalties (channel, nick_key)",
+    """CREATE TABLE IF NOT EXISTS tracker_stops (
+        tracker TEXT NOT NULL,   -- the tracker's command name, e.g. !nhl
+        channel TEXT NOT NULL,
+        at TEXT NOT NULL,        -- the last manual stop there, ISO 8601 with its offset
+        PRIMARY KEY (tracker, channel)
+    )""",
+    """CREATE TABLE IF NOT EXISTS slate_sightings (
+        tracker TEXT PRIMARY KEY,
+        first_start TEXT NOT NULL,  -- the slate's first scheduled start, ISO 8601 with its offset
+        seen_at TEXT NOT NULL       -- when the automatic start first read that first start
+    )""",
 )
 
 

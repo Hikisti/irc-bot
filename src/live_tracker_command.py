@@ -4,6 +4,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
+import tracker_memory
 from base_command import BaseCommand
 from http_session import make_session
 
@@ -83,7 +84,8 @@ class LiveTrackerCommand(BaseCommand):
         self.session = make_session(f"KukistiBot-{self.CACHE_SLUG}/1.0")
         self._lock = threading.Lock()
         self._channels = {}  # channel -> {"stop_event", "thread", STATE_KEY: ...}
-        self._stopped_at = {}  # channel -> when `stop` last ended a tracker there
+        # channel -> when `stop` last ended a tracker there; saved, so the automatic start honours it after a restart
+        self._stopped_at = tracker_memory.stops(self.COMMAND_NAME)
 
     @property
     def HELP(self):
@@ -146,13 +148,15 @@ class LiveTrackerCommand(BaseCommand):
         return f"Checking today's {self.DISPLAY_NAME} {self.TRACKED_NOUN}..."
 
     def _stop(self, channel):
+        stopped_at = datetime.datetime.now(self.HELSINKI_TZ)
         with self._lock:
             entry = self._channels.pop(channel, None)
             if entry:
-                self._stopped_at[channel] = datetime.datetime.now(self.HELSINKI_TZ)
+                self._stopped_at[channel] = stopped_at
         if not entry:
             return f"Not currently tracking {self.DISPLAY_NAME} {self.TRACKED_NOUN} in this channel."
         entry["stop_event"].set()
+        tracker_memory.record_stop(self.COMMAND_NAME, channel, stopped_at)
         return f"Stopped live {self.DISPLAY_NAME} tracking."
 
     def _next(self, irc_bot, channel):

@@ -6,6 +6,8 @@ import threading
 import traceback
 from dataclasses import dataclass
 
+import tracker_memory
+
 
 @dataclass(frozen=True)
 class Slate:
@@ -82,7 +84,17 @@ class AutoStarter:
             first_start = slate.first_start if slate else None
         else:
             first_start = tracker.first_start(items) if items else None
-        seen_at = slate.seen_at if slate is not None and slate.first_start == first_start else now
+        if slate is not None and slate.first_start == first_start:
+            seen_at = slate.seen_at
+        elif first_start is None:
+            seen_at = now
+        else:
+            # A restart forgets when this slate was first seen, and a stop made before the restart would then
+            # look like another day's.
+            seen_at = tracker_memory.sighting(tracker.COMMAND_NAME, first_start)
+            if seen_at is None:
+                seen_at = now
+                tracker_memory.record_sighting(tracker.COMMAND_NAME, first_start, seen_at)
         slate = Slate(first_start, seen_at, now)
         self._slates[tracker] = slate
         return slate

@@ -49,6 +49,7 @@ class TestDue:
 
 class FakeTracker:
     DISPLAY_NAME = "Test"
+    COMMAND_NAME = "!test"
     HELSINKI_TZ = datetime.timezone(datetime.timedelta(hours=2))
 
     def __init__(self, first_start=T0):
@@ -170,6 +171,33 @@ class TestAutoStarter:
     def test_after_a_restart_mid_slate_it_starts_at_once(self, setup):
         tracker, clock, starter = setup
         tick_at(starter, clock, 75)  # the first read of a new process, games under way
+        assert tracker.started == ["#a", "#b"]
+
+    def test_a_stop_on_the_day_keeps_it_off_after_a_restart(self, setup):
+        tracker, clock, starter = setup
+        tick_at(starter, clock, -60)  # the day's schedule is read
+        tracker.stopped["#a"] = at(-10)  # the tracker reads its saved stops back when the process starts
+        restarted = AutoStarter(irc_bot=object(), targets=[(tracker, ["#a", "#b"])], clock=clock)
+        tick_at(restarted, clock, 0)
+        assert tracker.started == ["#b"]
+
+    def test_a_stop_from_the_day_before_does_not_count_after_a_restart(self, setup):
+        tracker, clock, starter = setup
+        tracker.stopped["#a"] = at(-1000)
+        tick_at(starter, clock, -60)
+        restarted = AutoStarter(irc_bot=object(), targets=[(tracker, ["#a", "#b"])], clock=clock)
+        tick_at(restarted, clock, 0)
+        assert tracker.started == ["#a", "#b"]
+
+    def test_another_slates_sighting_is_not_used(self, setup):
+        tracker, clock, starter = setup
+        tracker.schedule = at(-1440)
+        tick_at(starter, clock, -1500)  # yesterday's slate
+        tracker.schedule = T0
+        tracker.stopped["#a"] = at(-30)
+        restarted = AutoStarter(irc_bot=object(), targets=[(tracker, ["#a", "#b"])], clock=clock)
+        tick_at(restarted, clock, -20)  # today's slate, first read after the restart: seen now, after the stop
+        tick_at(restarted, clock, 0)
         assert tracker.started == ["#a", "#b"]
 
     def test_the_schedule_is_read_every_ten_minutes_not_every_minute(self, setup):
