@@ -193,3 +193,6 @@ cython_debug/
 # Local server details for tools/fetch_night.sh (never commit)
 tools/fetch_night.conf
 tools/backups/
+
+# Raw feed replies kept by tools/darts_probe.py
+tools/logs/darts_raw/

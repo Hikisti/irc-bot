@@ -76,6 +76,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 | Electricity price | `!sähkö`, `!sahko` | none | `!sähkö` |
 | Time | `!time` | city, or timezone abbreviation | `!time austin`, `!time cdt` |
 | F1 schedule | `!f1` | none | `!f1` |
+| Darts World Championship | `!darts` | none, `results`, or `next` | `!darts`, `!darts results` |
 | Liiga live tracker | `!liiga` | `start`, `stop`, `next`, `next <team> [count]`, `now`, or `results` | `!liiga now` |
 | Distance | `!distance` | `city1,city2` (or two single-word cities) | `!distance Kokkola,Vimpeli` |
 | IMDb | `!imdb` | movie/show title, optionally with `series`/`movie` first and/or a year last; or an IMDb ID/link | `!imdb terminator 2`, `!imdb series flipper 1995` |
@@ -103,6 +104,11 @@ poll cycles hours before anything's actually happening. They also recognize when
 exists but every game/match on it is already finished (e.g. run late in the evening), replying with
 a single `All of today's Liiga games have already finished.` instead of announcing "Tracking N
 games" and then immediately "all finished, stopped" a moment later.
+
+`!darts` reads the PDC's own feed of the current World Championship: today's results and the
+matches still to play (times in Finnish time), the latest results, or the next match day. That feed
+has no live scores: a match shows up as a result only once it is over, so a match being played is
+listed as still to play. Its start times move during a session, so they are a guide.
 
 `!liiga` and `!nhl` tracking also starts by itself: if nobody has started it in a channel that has
 the tracker by the scheduled start of the day's first game, the bot starts it there, through the

@@ -7,6 +7,7 @@ from crypto import CryptoCommand
 from aijamatto import AijaMattoCommand
 from time_command import TimeCommand
 from f1_command import F1Command
+from darts_command import DartsCommand
 from help_command import HelpCommand
 from liiga_command import LiigaCommand
 from distance_command import DistanceCommand
@@ -41,6 +42,7 @@ class CommandHandler:
         AijaMattoCommand,
         TimeCommand,
         F1Command,
+        DartsCommand,
         LiigaCommand,
         DistanceCommand,
         ImdbCommand,
