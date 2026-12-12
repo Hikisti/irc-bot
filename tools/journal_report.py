@@ -495,7 +495,11 @@ def main(argv):
         del args[i:i + 2]
     if args and args[0] in ("-h", "--help"):
         sys.exit(__doc__)
-    lines = open(args[0], encoding="utf-8", errors="replace").read().splitlines() if args else sys.stdin.read().splitlines()
+    if args:
+        with open(args[0], encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    else:
+        lines = sys.stdin.read().splitlines()
     sys.stdout.write(render(build_report(parse_journal(lines, year))))
 
 

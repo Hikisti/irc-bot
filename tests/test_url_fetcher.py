@@ -894,13 +894,14 @@ class TestAGivenUpFetchIsEnded:
 
     def test_a_connection_opened_after_the_cancel_is_shut_down_at_once(self):
         near, far = socket.socketpair()
+        connections = url_fetcher._FetchConnections()
         try:
-            connections = url_fetcher._FetchConnections()
             connections.cancel()
             connections.add(near)
             far.settimeout(2)
             assert far.recv(1) == b""  # the other end sees the connection end
         finally:
+            connections.close()  # as the fetch does when it ends: the duplicate is released
             near.close()
             far.close()
 
