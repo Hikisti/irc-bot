@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from channel_config import SWITCHES
 from command_handler import CommandHandler
 
 README = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md")
@@ -67,8 +68,7 @@ class TestChannelsSection:
     def test_the_default_set_is_every_command_but_the_channel_only_ones_as_the_section_says(self, handler):
         general = {c.ALIASES[0] for c in handler._commands if not c.CHANNEL_ONLY}
         assert handler.channel_config.default_commands == general
-        assert handler.channel_config.default_link_titles is True
-        assert handler.channel_config.default_link_penalties is True
+        assert handler.channel_config.default_switches == {name: True for name in SWITCHES}
 
     def test_a_channel_off_the_default_rules_is_named_in_the_section(self, readme, handler):
         body = section(readme, "Channels")
@@ -76,8 +76,7 @@ class TestChannelsSection:
         unusual = {
             channel: (*rule.remove, *(rule.only or ()))
             for channel, rule in config.rules.items()
-            if rule.remove or rule.only is not None or rule.link_titles != config.default_link_titles
-            or rule.link_penalties != config.default_link_penalties
+            if rule.remove or rule.only is not None or rule.switches != config.default_switches
         }
         if not unusual:
             assert "No channel does now." in body
