@@ -5,6 +5,7 @@ import os
 import sqlite3
 import stat
 import sys
+from contextlib import closing
 
 import pytest
 
@@ -27,7 +28,7 @@ def backups(tmp_path, monkeypatch):
 
 
 def _penalties(path):
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         return conn.execute("SELECT nick, level FROM link_penalties ORDER BY nick").fetchall()
 
 
