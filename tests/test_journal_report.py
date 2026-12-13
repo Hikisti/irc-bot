@@ -123,6 +123,12 @@ class TestParseLine:
         e = jr.parse_line(sent("01:00:00", CH, text), YEAR)
         assert (e["kind"], e["games"], e["with_figure"]) == ("results", 4, 3)
 
+    def test_the_results_list_with_each_match_in_bold_counts_the_same(self):
+        text = (f"NHL results 7.10.: {BOLD}TOR 5-4 NSH{BOLD} (OT) (18792), {BOLD}MTL 4-6 CAR{BOLD} (20962), "
+                f"{BOLD}NJD 3-5 UTA{BOLD}, {BOLD}BUF 3-2 MIN{BOLD} (OT) (19070)")
+        e = jr.parse_line(sent("01:00:00", CH, text), YEAR)
+        assert (e["kind"], e["games"], e["with_figure"]) == ("results", 4, 3)
+
     def test_the_all_finished_message(self):
         e = jr.parse_line(sent("01:00:00", CH, "All of today's Liiga games have finished. Live tracking stopped."), YEAR)
         assert (e["kind"], e["sport"]) == ("finished", "Liiga")
@@ -361,6 +367,11 @@ class TestBoardsAndResultsReplies:
             sent("01:30:00", CH, "Live: ANA 2-0 EDM 1st int. || Final: WSH 5-3 PIT"),
             sent("02:00:00", CH, "Upcoming: 05:00 ANA-EDM")))
         assert "`!nhl now` replies: 3; live statuses seen: 1st 13:14 left, 1st int." in out
+
+    def test_a_board_with_each_match_in_bold_is_read_the_same(self):
+        r = report(sent("01:00:00", CH, f"Live: {BOLD}ANA 1-0 EDM{BOLD} 1st 00:00 left || Final: {BOLD}WSH 5-3 PIT{BOLD}"))
+        assert "live statuses seen: 1st 00:00 left" in jr.render(r)
+        assert any("'00:00 left'" in a for a in r["anomalies"])
 
     def test_a_board_showing_zero_zero_left_is_flagged_as_issue_11(self):
         r = report(sent("01:00:00", CH, "Live: ANA 1-0 EDM 1st 00:00 left"))

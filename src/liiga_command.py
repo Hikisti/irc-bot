@@ -3,6 +3,7 @@ import traceback
 
 import requests
 
+from irc_format import bold
 from liiga_final import LiigaFinalMixin
 from liiga_goal_format import LiigaGoalFormatMixin
 from liiga_goal_ledger import LiigaGoalLedgerMixin
@@ -206,8 +207,8 @@ class LiigaCommand(LiigaGoalLedgerMixin, LiigaFinalMixin, LiigaGoalFormatMixin, 
             home, away = self._team_name(game, "homeTeam"), self._team_name(game, "awayTeam")
             score = self._score_pair(game) if with_scores else None
             if score is None:
-                return f"{home}-{away}"
-            text = f"{home} {score[0]}-{score[1]} {away}"
+                return bold(f"{home}-{away}")
+            text = bold(f"{home} {score[0]}-{score[1]} {away}")
             return f"{text} (final)" if game.get("ended") else text
 
         return self._format_start_time_summary(games, "start", label)

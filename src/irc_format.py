@@ -21,6 +21,13 @@ ORANGE = "\x0307"
 LIGHT_GREEN = "\x0309"
 
 
+def bold(text: str) -> str:
+    """`text` in bold, then plain again. Bold is a toggle, so this leaves any colour around it as it
+    was. Each match in a list of matches is one bold block, so the plain text between them (times,
+    (OT), attendance) separates them."""
+    return f"{BOLD}{text}{BOLD}"
+
+
 def prefix(label: str, color: str) -> str:
     """A bold, colored label like "GOAL:" or "FINAL:", reset back to
     plain text right after it - the shared shape behind every live

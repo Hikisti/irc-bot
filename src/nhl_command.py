@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from irc_format import bold
 from live_tracker_command import LiveTrackerCommand
 from nhl_final import NHLFinalMixin
 from nhl_goal_format import NHLGoalFormatMixin
@@ -289,8 +290,8 @@ class NHLCommand(NHLGoalLedgerMixin, NHLFinalMixin, NHLGoalFormatMixin, NHLScore
             home, away = self._team_abbrev(game, "homeTeam"), self._team_abbrev(game, "awayTeam")
             score = self._score_pair(game) if with_scores else None
             if score is None:
-                return f"{home}-{away}"
-            text = f"{home} {score[0]}-{score[1]} {away}"
+                return bold(f"{home}-{away}")
+            text = bold(f"{home} {score[0]}-{score[1]} {away}")
             return f"{text} (final)" if self._is_ended(game) else text
 
         return self._format_start_time_summary(games, "startTimeUTC", label)

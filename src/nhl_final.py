@@ -5,7 +5,7 @@ import time
 
 import requests
 
-from irc_format import ORANGE, prefix as irc_prefix
+from irc_format import ORANGE, bold, prefix as irc_prefix
 
 
 class NHLFinalMixin:
@@ -110,10 +110,10 @@ class NHLFinalMixin:
             f"{self.FINAL_PREFIX} {home} {home_score}-{away_score} {away}{suffix}{attendance_str}",
         )
         return {
-            "text": (
+            "text": bold(
                 f"{(pbp.get('homeTeam') or {}).get('abbrev') or '?'} {home_score}-{away_score} "
-                f"{(pbp.get('awayTeam') or {}).get('abbrev') or '?'}{suffix}"
-            ),
+                f"{(pbp.get('awayTeam') or {}).get('abbrev') or '?'}"
+            ) + suffix,
             "attendance": attendance,
             "late": False,  # True once the figure arrived after the FINAL: line
             "report": {"season": pbp.get("season"), "id": pbp.get("id")},

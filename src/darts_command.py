@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from base_command import BaseCommand
 from http_session import DEFAULT_TIMEOUT_SECONDS, make_session
+from irc_format import bold
 from request_errors import format_request_error
 
 FEED_URL = "https://tournaments.darts.web.gc.pdcservices.co.uk/v2"
@@ -135,11 +136,11 @@ def local_start(fixture):
 
 def result_label(fixture):
     p1, p2 = _scores(fixture)
-    return f"{player_name(fixture, 'participant1')} {p1}-{p2} {player_name(fixture, 'participant2')}"
+    return bold(f"{player_name(fixture, 'participant1')} {p1}-{p2} {player_name(fixture, 'participant2')}")
 
 
 def pending_label(fixture):
-    pairing = f"{player_name(fixture, 'participant1')}-{player_name(fixture, 'participant2')}"
+    pairing = bold(f"{player_name(fixture, 'participant1')}-{player_name(fixture, 'participant2')}")
     start = local_start(fixture)
     return f"{start} {pairing}" if start else pairing
 

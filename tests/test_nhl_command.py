@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from irc_format import bold
 from tests.conftest import join_channel_thread, make_json_response as make_response
 from tests.nhl_test_helpers import (
     goal_play, make_pbp, make_schedule_game, make_schedule_payload, roster_spot,
@@ -476,24 +477,24 @@ class TestTrackingSummary:
 
     def test_future_and_pregame_games_show_no_score(self, nhl_command):
         for state in ("FUT", "PRE"):
-            assert nhl_command._format_tracking_summary(self._one(game_state=state)).endswith("TOR-MTL")
+            assert nhl_command._format_tracking_summary(self._one(game_state=state)).endswith(bold("TOR-MTL"))
 
     def test_live_game_shows_its_score(self, nhl_command):
         games = self._one(game_state="LIVE", home_score=1, away_score=0)
-        assert nhl_command._format_tracking_summary(games).endswith("TOR 1-0 MTL")
+        assert nhl_command._format_tracking_summary(games).endswith(bold("TOR 1-0 MTL"))
 
     def test_zero_zero_live_game_still_shows_its_score(self, nhl_command):
         games = self._one(game_state="LIVE", home_score=0, away_score=0)
-        assert nhl_command._format_tracking_summary(games).endswith("TOR 0-0 MTL")
+        assert nhl_command._format_tracking_summary(games).endswith(bold("TOR 0-0 MTL"))
 
     def test_finished_game_is_marked_final(self, nhl_command):
         for state in ("FINAL", "OFF"):
             games = self._one(game_state=state, home_score=3, away_score=2)
-            assert nhl_command._format_tracking_summary(games).endswith("TOR 3-2 MTL (final)")
+            assert nhl_command._format_tracking_summary(games).endswith(f"{bold('TOR 3-2 MTL')} (final)")
 
     def test_started_game_without_numeric_scores_shows_no_score(self, nhl_command):
         games = self._one(game_state="LIVE")  # no score keys at all
-        assert nhl_command._format_tracking_summary(games).endswith("TOR-MTL")
+        assert nhl_command._format_tracking_summary(games).endswith(bold("TOR-MTL"))
 
     def test_mixed_slate_keeps_time_grouping(self, nhl_command):
         games = [
@@ -502,14 +503,14 @@ class TestTrackingSummary:
             make_schedule_game(gid=2, home_abbrev="EDM", away_abbrev="VAN", game_state="FUT",
                                start_time_utc="2026-09-30T02:00:00Z"),
         ]
-        assert nhl_command._format_tracking_summary(games) == "00:00 CAR 0-1 FLA (final) | 05:00 EDM-VAN"
+        assert nhl_command._format_tracking_summary(games) == f"00:00 {bold('CAR 0-1 FLA')} (final) | 05:00 {bold('EDM-VAN')}"
 
     def test_next_shows_the_score_of_a_started_game(self, nhl_command):
         games = self._one(game_state="LIVE", home_score=1, away_score=0)
-        assert nhl_command._format_period_summary(games).endswith("TOR 1-0 MTL")
+        assert nhl_command._format_period_summary(games).endswith(bold("TOR 1-0 MTL"))
 
     def test_next_on_a_day_nothing_has_started_on_is_the_plain_list(self, nhl_command):
-        assert nhl_command._format_period_summary(self._one(game_state="FUT")).endswith("TOR-MTL")
+        assert nhl_command._format_period_summary(self._one(game_state="FUT")).endswith(bold("TOR-MTL"))
 
     def test_next_on_a_partly_played_day_marks_the_final_and_the_live_game(self, nhl_command):
         games = [
@@ -521,7 +522,7 @@ class TestTrackingSummary:
                                start_time_utc="2026-10-05T02:00:00Z"),
         ]
         assert nhl_command._format_period_summary(games) == (
-            "02:00 DET 2-3 WPG (final) | 04:00 NYR 0-0 UTA | 05:00 VAN-VGK"
+            f"02:00 {bold('DET 2-3 WPG')} (final) | 04:00 {bold('NYR 0-0 UTA')} | 05:00 {bold('VAN-VGK')}"
         )
 
     def test_start_message_includes_the_live_score(self, nhl_command):

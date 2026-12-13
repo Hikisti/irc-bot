@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from irc_format import BOLD, RESET, ORANGE
+from irc_format import BOLD, RESET, ORANGE, bold
 from liiga_command import LiigaCommand
 from tests.conftest import join_channel_thread
 
@@ -101,7 +101,7 @@ class TestStartDoesNotBlock:
         bot.send_message.assert_called_once()
         message = bot.send_message.call_args[0][1]
         assert "Tracking 1 Liiga game" in message
-        assert "17:00 HIFK 0-0 Ilves" in message  # make_game() defaults to started
+        assert f"17:00 {bold('HIFK 0-0 Ilves')}" in message  # make_game() defaults to started
 
     def test_start_reserves_slot_immediately_against_races(self, liiga_command):
         """A second !liiga start while the first lookup is still in flight
@@ -1327,33 +1327,33 @@ class TestAllGamesEnded:
 class TestGamesSummary:
     def test_single_game_shows_its_start_time(self, liiga_command):
         games = [make_game(start="2026-09-05T14:00:00Z")]  # 17:00 Helsinki (EEST, UTC+3)
-        assert liiga_command._format_games_summary(games) == "17:00 HIFK-Ilves"
+        assert liiga_command._format_games_summary(games) == f"17:00 {bold('HIFK-Ilves')}"
 
     def test_same_start_time_is_grouped(self, liiga_command):
         games = [
             make_game(gid=1, home="HIFK", away="Ilves", start="2026-09-05T14:00:00Z"),
             make_game(gid=2, home="Tappara", away="Kärpät", start="2026-09-05T14:00:00Z"),
         ]
-        assert liiga_command._format_games_summary(games) == "17:00 HIFK-Ilves, Tappara-Kärpät"
+        assert liiga_command._format_games_summary(games) == f"17:00 {bold('HIFK-Ilves')}, {bold('Tappara-Kärpät')}"
 
     def test_different_start_times_are_separate_groups_in_order(self, liiga_command):
         games = [
             make_game(gid=1, home="JYP", away="Lukko", start="2026-09-05T15:30:00Z"),
             make_game(gid=2, home="HIFK", away="Ilves", start="2026-09-05T14:00:00Z"),
         ]
-        assert liiga_command._format_games_summary(games) == "17:00 HIFK-Ilves | 18:30 JYP-Lukko"
+        assert liiga_command._format_games_summary(games) == f"17:00 {bold('HIFK-Ilves')} | 18:30 {bold('JYP-Lukko')}"
 
     def test_missing_start_time_falls_back_and_sorts_last(self, liiga_command):
         games = [
             make_game(gid=1, home="JYP", away="Lukko", start=None),
             make_game(gid=2, home="HIFK", away="Ilves", start="2026-09-05T14:00:00Z"),
         ]
-        assert liiga_command._format_games_summary(games) == "17:00 HIFK-Ilves | ??:?? JYP-Lukko"
+        assert liiga_command._format_games_summary(games) == f"17:00 {bold('HIFK-Ilves')} | ??:?? {bold('JYP-Lukko')}"
 
     def test_start_time_is_converted_to_helsinki_local(self, liiga_command):
         # 2026-01-05 is outside DST (EET, UTC+2): 14:00 UTC -> 16:00 local.
         games = [make_game(start="2026-01-05T14:00:00Z")]
-        assert liiga_command._format_games_summary(games) == "16:00 HIFK-Ilves"
+        assert liiga_command._format_games_summary(games) == f"16:00 {bold('HIFK-Ilves')}"
 
 
 class TestSeasonCalculation:
@@ -1374,34 +1374,34 @@ class TestTrackingSummary:
 
     def test_game_not_started_shows_no_score(self, liiga_command):
         games = [make_game(started=False)]
-        assert liiga_command._format_tracking_summary(games) == "17:00 HIFK-Ilves"
+        assert liiga_command._format_tracking_summary(games) == f"17:00 {bold('HIFK-Ilves')}"
 
     def test_live_game_shows_its_score(self, liiga_command):
         game = make_game(home_goals=[goal_event(), goal_event()], away_goals=[goal_event()])
-        assert liiga_command._format_tracking_summary([game]) == "17:00 HIFK 2-1 Ilves"
+        assert liiga_command._format_tracking_summary([game]) == f"17:00 {bold('HIFK 2-1 Ilves')}"
 
     def test_finished_game_is_marked_final(self, liiga_command):
         game = make_game(home_goals=[goal_event()], ended=True)
-        assert liiga_command._format_tracking_summary([game]) == "17:00 HIFK 1-0 Ilves (final)"
+        assert liiga_command._format_tracking_summary([game]) == f"17:00 {bold('HIFK 1-0 Ilves')} (final)"
 
     def test_mixed_slate_keeps_time_grouping(self, liiga_command):
         games = [
             make_game(gid=1, home="HIFK", away="Ilves", home_goals=[goal_event()], start="2026-09-05T14:00:00Z"),
             make_game(gid=2, home="JYP", away="Lukko", started=False, start="2026-09-05T15:30:00Z"),
         ]
-        assert liiga_command._format_tracking_summary(games) == "17:00 HIFK 1-0 Ilves | 18:30 JYP-Lukko"
+        assert liiga_command._format_tracking_summary(games) == f"17:00 {bold('HIFK 1-0 Ilves')} | 18:30 {bold('JYP-Lukko')}"
 
     def test_non_numeric_goal_counts_show_no_score_rather_than_a_wrong_one(self, liiga_command):
         game = make_game()
         del game["homeTeam"]["goals"]  # _team_goals() falls back to "?"
-        assert liiga_command._format_tracking_summary([game]) == "17:00 HIFK-Ilves"
+        assert liiga_command._format_tracking_summary([game]) == f"17:00 {bold('HIFK-Ilves')}"
 
     def test_next_shows_the_score_of_a_started_game(self, liiga_command):
         game = make_game(home_goals=[goal_event()])
-        assert liiga_command._format_period_summary([game]) == "17:00 HIFK 1-0 Ilves"
+        assert liiga_command._format_period_summary([game]) == f"17:00 {bold('HIFK 1-0 Ilves')}"
 
     def test_next_on_a_day_nothing_has_started_on_is_the_plain_list(self, liiga_command):
-        assert liiga_command._format_period_summary([make_game(started=False)]) == "17:00 HIFK-Ilves"
+        assert liiga_command._format_period_summary([make_game(started=False)]) == f"17:00 {bold('HIFK-Ilves')}"
 
     def test_next_on_a_partly_played_day_marks_the_final(self, liiga_command):
         games = [
@@ -1409,4 +1409,4 @@ class TestTrackingSummary:
                       start="2026-09-05T14:00:00Z"),
             make_game(gid=2, home="JYP", away="Lukko", started=False, start="2026-09-05T15:30:00Z"),
         ]
-        assert liiga_command._format_period_summary(games) == "17:00 HIFK 1-0 Ilves (final) | 18:30 JYP-Lukko"
+        assert liiga_command._format_period_summary(games) == f"17:00 {bold('HIFK 1-0 Ilves')} (final) | 18:30 {bold('JYP-Lukko')}"

@@ -1,4 +1,4 @@
-from irc_format import BOLD, RESET, LIGHT_GREEN, RED, prefix, signed_change_color
+from irc_format import BOLD, RESET, LIGHT_GREEN, RED, bold, prefix, signed_change_color
 
 
 class TestSignedChangeColor:
@@ -17,3 +17,12 @@ class TestSignedChangeColor:
 class TestPrefix:
     def test_wraps_label_in_bold_and_color_then_resets(self):
         assert prefix("GOAL:", "\x0303") == f"{BOLD}\x0303GOAL:{RESET}"
+
+
+class TestBold:
+    def test_toggles_bold_on_and_off_around_the_text(self):
+        assert bold("TOR 3-2 MTL") == f"{BOLD}TOR 3-2 MTL{BOLD}"
+
+    def test_leaves_a_colour_around_it_alone(self):
+        # The toggle, not RESET: a bold match inside a coloured line keeps the colour after it.
+        assert RESET not in bold("A-B")

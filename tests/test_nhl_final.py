@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from irc_format import bold
 from tests.conftest import make_json_response as make_response
 from tests.nhl_test_helpers import goal_play, html_response, make_pbp, make_schedule_game, roster_spot
 
@@ -60,7 +61,7 @@ class TestLevelScoreAtFinal:
         plays = self._regulation((0, 1), (0, 2), (1, 2), (2, 2)) + [self._so(10, 20), self._so(11, 10), self._so(12, 20)]
         record, sent = self._final(nhl_command, self._pbp(plays))
         assert sent == [f"{nhl_command.FINAL_PREFIX} Carolina Hurricanes 2-3 Florida Panthers (SO)"]
-        assert record["text"] == "CAR 2-3 FLA (SO)"
+        assert record["text"] == f"{bold('CAR 2-3 FLA')} (SO)"
         assert "level at 2-2 at FINAL, the plays say 2-3 SO; using the plays'" in capsys.readouterr().out
 
     def test_a_shootout_won_by_the_home_side(self, nhl_command):
@@ -91,7 +92,7 @@ class TestLevelScoreAtFinal:
     def test_when_waiting_is_over_the_line_goes_out_as_it_is(self, nhl_command):
         record, sent = self._final(nhl_command, make_pbp(home_score=2, away_score=2), hold_allowed=False)
         assert sent == [f"{nhl_command.FINAL_PREFIX} Carolina Hurricanes 2-2 Florida Panthers"]
-        assert record["text"] == "CAR 2-2 FLA"
+        assert record["text"] == bold("CAR 2-2 FLA")
 
     def test_a_decided_header_is_never_second_guessed(self, nhl_command, capsys):
         plays = self._regulation((1, 0), (2, 0), (2, 1))
@@ -619,7 +620,7 @@ class TestAttendanceSummary:
         bot = MagicMock()
         self._tracker(nhl_command, ended=(False, True))
         nhl_command._channels["#nhl.fi"]["games"][2]["final"] = {
-            "text": "H2 3-2 A2 (OT)", "attendance": 17100, "late": False,
+            "text": f"{bold('H2 3-2 A2')} (OT)", "attendance": 17100, "late": False,
             "report": {"season": 20262027, "id": 2}, "start": "2026-10-05T23:30:00Z", "at": time.monotonic(),
         }
         # the last game ends without its figure: the tracker stays open
@@ -627,7 +628,7 @@ class TestAttendanceSummary:
         assert [m for m in self._sent(bot) if "NHL results" in m] == []
         # 30 s later the report has it: summary goes out and the tracker may stop
         assert self._poll(nhl_command, bot, {1: "FINAL", 2: "FINAL"}, {1: 18347}) is True
-        assert self._sent(bot)[-1] == "NHL results 6.10.: H1 3-2 A1 (18347), H2 3-2 A2 (OT) (17100)"
+        assert self._sent(bot)[-1] == f"NHL results 6.10.: {bold('H1 3-2 A1')} (18347), {bold('H2 3-2 A2')} (OT) (17100)"
 
     def test_figures_that_were_on_every_final_line_get_no_summary(self, nhl_command):
         bot = MagicMock()
@@ -643,7 +644,7 @@ class TestAttendanceSummary:
             snap["final"]["at"] -= nhl_command.ATTENDANCE_RETRY_SECONDS + 1
         nhl_command._channels["#nhl.fi"]["games"][2]["final"]["late"] = True  # 2's figure arrived after its line
         assert self._poll(nhl_command, bot, {1: "FINAL", 2: "FINAL"}, {}) is True
-        assert self._sent(bot)[-1] == "NHL results 6.10.: H1 3-2 A1, H2 3-2 A2 (OT) (17000)"
+        assert self._sent(bot)[-1] == f"NHL results 6.10.: {bold('H1 3-2 A1')}, {bold('H2 3-2 A2')} (OT) (17000)"
 
     def test_retrying_stops_after_the_window(self, nhl_command):
         bot = MagicMock()
@@ -661,7 +662,7 @@ class TestAttendanceSummary:
         self._tracker(nhl_command, ended=(True, False))
         assert self._poll(nhl_command, bot, {1: "FINAL", 2: "FINAL"}, {}) is False
         assert self._poll(nhl_command, bot, {1: "FINAL", 2: "FINAL"}, {2: 17000}) is True
-        assert self._sent(bot)[-1] == "NHL results 6.10.: H2 3-2 A2 (OT) (17000)"
+        assert self._sent(bot)[-1] == f"NHL results 6.10.: {bold('H2 3-2 A2')} (OT) (17000)"
 
     def test_a_long_slate_is_split_into_several_lines(self, nhl_command):
         bot = MagicMock()
@@ -757,7 +758,7 @@ class TestImplausibleAttendance:
         assert stopped
         assert sent[0] == f"{nhl_command.FINAL_PREFIX} Nashville Predators 1-2 Columbus Blue Jackets"
         assert not any("171549" in m for m in sent)
-        assert sent[-1] == "NHL results 5.12.: NSH 1-2 CBJ (17159)"
+        assert sent[-1] == f"NHL results 5.12.: {bold('NSH 1-2 CBJ')} (17159)"
 
     def test_a_wrong_figure_never_corrected_in_the_retry_window_is_left_out(self, nhl_command):
         sent, stopped = self._run(nhl_command, self._night(), after_window=True)

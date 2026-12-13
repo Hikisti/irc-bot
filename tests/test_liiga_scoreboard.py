@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from irc_format import bold
 from liiga_command import LiigaCommand
 from liiga_scoreboard import period_status, snapshot_rank
 from tests.conftest import FIXED_NOW, make_json_response
@@ -218,27 +219,27 @@ class TestBoard:
             game(1, "HIFK", "Ilves", (2, 1), period=2, clock=1200 + 754),
         ]
         assert self.board(liiga, games) == [
-            "Live: HIFK 2-1 Ilves 2nd 12' || Final: Tappara 3-2 Kärpät (OT) || Upcoming: 19:30 JYP-Lukko"]
+            f"Live: {bold('HIFK 2-1 Ilves')} 2nd 12' || Final: {bold('Tappara 3-2 Kärpät')} (OT) || Upcoming: 19:30 {bold('JYP-Lukko')}"]
 
     def test_empty_groups_are_left_out(self, liiga):
         assert self.board(liiga, [upcoming(1, "A", "B"), upcoming(2, "C", "D", "2026-09-05T17:00:00Z")]) == [
-            "Upcoming: 19:30 A-B | 20:00 C-D"]
+            f"Upcoming: 19:30 {bold('A-B')} | 20:00 {bold('C-D')}"]
 
     def test_a_game_that_was_not_played_is_said_to_be(self, liiga):
         postponed = upcoming(1, "SaiPa", "Ässät", start="2026-09-05T10:00:00Z")  # its end was 16:00 Helsinki
-        assert self.board(liiga, [postponed]) == ["Upcoming: 13:00 SaiPa-Ässät (not played)"]
+        assert self.board(liiga, [postponed]) == [f"Upcoming: 13:00 {bold('SaiPa-Ässät')} (not played)"]
 
     def test_a_game_in_its_last_minutes_before_the_feed_ends_it(self, liiga):
-        assert self.board(liiga, [game(1, "A", "B", (4, 1), period=3, clock=3600)]) == ["Live: A 4-1 B 3rd end"]
+        assert self.board(liiga, [game(1, "A", "B", (4, 1), period=3, clock=3600)]) == [f"Live: {bold('A 4-1 B')} 3rd end"]
 
     def test_a_shootout_final(self, liiga):
         g = final(1, "A", "B", (3, 2), finished_type="ENDED_DURING_WINNING_SHOT_COMPETITION")
-        assert self.board(liiga, [g]) == ["Final: A 3-2 B (SO)"]
+        assert self.board(liiga, [g]) == [f"Final: {bold('A 3-2 B')} (SO)"]
 
     def test_live_games_are_in_start_order(self, liiga):
         late = game(1, "Late", "X", start="2026-09-05T15:30:00Z", period=1, clock=60)
         early = game(2, "Early", "Y", start="2026-09-05T14:00:00Z", period=2, clock=1300)
-        assert self.board(liiga, [late, early]) == ["Live: Early 0-0 Y 2nd 1', Late 0-0 X 1st 1'"]
+        assert self.board(liiga, [late, early]) == [f"Live: {bold('Early 0-0 Y')} 2nd 1', {bold('Late 0-0 X')} 1st 1'"]
 
     def test_a_long_board_is_split_within_the_line_limit(self, liiga):
         games = [final(i, f"Team{i:02d}", f"Other{i:02d}", (i, 0)) for i in range(30)]
@@ -250,7 +251,7 @@ class TestBoard:
         # The date label reads the real clock (LiveTrackerCommand._format_date_label), so it is fixed here.
         with patch.object(liiga, "_fetch_next_gameday", return_value=("2026-09-06", {9: upcoming(9, "A", "B")})), \
                 patch.object(liiga, "_format_date_label", return_value="Sun 06/09"):
-            assert self.board(liiga, []) == ["No Liiga games today. Next Liiga gameday (Sun 06/09): 19:30 A-B"]
+            assert self.board(liiga, []) == [f"No Liiga games today. Next Liiga gameday (Sun 06/09): 19:30 {bold('A-B')}"]
 
     def test_no_games_and_no_next_gameday(self, liiga):
         with patch.object(liiga, "_fetch_next_gameday", return_value=(None, None)):
@@ -270,30 +271,30 @@ class TestResults:
 
     def test_todays_finished_games(self, liiga):
         days = {TODAY: ([final(1, "HPK", "Jukurit", (3, 2)), upcoming(2, "A", "B")], YESTERDAY)}
-        assert self.results(liiga, days) == (["Liiga results 5.9.: HPK 3-2 Jukurit"], [TODAY])
+        assert self.results(liiga, days) == ([f"Liiga results 5.9.: {bold('HPK 3-2 Jukurit')}"], [TODAY])
 
     def test_the_previous_gameday_when_today_has_none_finished(self, liiga):
         days = {TODAY: ([upcoming(1, "A", "B")], "2026-09-02"),
                 "2026-09-02": ([final(7, "TPS", "Jokerit", (4, 3), finished_type="ENDED_DURING_EXTENDED_GAME_TIME")],
                                "2026-08-30")}
-        assert self.results(liiga, days) == (["Liiga results 2.9.: TPS 4-3 Jokerit (OT)"], [TODAY, "2026-09-02"])
+        assert self.results(liiga, days) == ([f"Liiga results 2.9.: {bold('TPS 4-3 Jokerit')} (OT)"], [TODAY, "2026-09-02"])
 
     def test_games_still_on_are_counted_not_listed(self, liiga):
         days = {TODAY: ([final(1, "A", "B", (1, 0)), game(2, "C", "D", (2, 2), period=3, clock=3000)], YESTERDAY)}
         messages, _ = self.results(liiga, days)
-        assert messages == ["Liiga results 5.9.: A 1-0 B (1 game(s) still on: !liiga now)"]
+        assert messages == [f"Liiga results 5.9.: {bold('A 1-0 B')} (1 game(s) still on: !liiga now)"]
 
     def test_games_still_on_today_point_at_now_from_the_previous_gameday(self, liiga):
         days = {TODAY: ([game(1, "C", "D", (0, 0), period=1, clock=100)], YESTERDAY),
                 YESTERDAY: ([final(2, "A", "B", (2, 1))], None)}
         messages, _ = self.results(liiga, days)
-        assert messages == ["Liiga results 4.9.: A 2-1 B (1 game(s) still on: !liiga now)"]
+        assert messages == [f"Liiga results 4.9.: {bold('A 2-1 B')} (1 game(s) still on: !liiga now)"]
 
     def test_finished_games_are_in_start_order(self, liiga):
         days = {TODAY: ([final(1, "Late", "X", (1, 0), start="2026-09-05T15:30:00Z"),
                          final(2, "Early", "Y", (0, 1), start="2026-09-05T14:00:00Z")], YESTERDAY)}
         messages, _ = self.results(liiga, days)
-        assert messages == ["Liiga results 5.9.: Early 0-1 Y, Late 1-0 X"]
+        assert messages == [f"Liiga results 5.9.: {bold('Early 0-1 Y')}, {bold('Late 1-0 X')}"]
 
     def test_no_previous_gameday(self, liiga):
         assert self.results(liiga, {TODAY: ([upcoming(1, "A", "B")], None)})[0] == ["No recent Liiga results found."]
@@ -339,11 +340,11 @@ class TestExecute:
     def test_now_sends_the_board(self, liiga):
         result, bot = self.run(liiga, " NOW ", {TODAY: ([upcoming(1, "A", "B")], None)})
         assert result is None
-        assert bot.send_message.call_args[0] == ("#liiga", "Upcoming: 19:30 A-B")
+        assert bot.send_message.call_args[0] == ("#liiga", f"Upcoming: 19:30 {bold('A-B')}")
 
     def test_results_sends_the_results(self, liiga):
         _, bot = self.run(liiga, "results", {TODAY: ([final(1, "A", "B", (1, 0))], None)})
-        assert bot.send_message.call_args[0] == ("#liiga", "Liiga results 5.9.: A 1-0 B")
+        assert bot.send_message.call_args[0] == ("#liiga", f"Liiga results 5.9.: {bold('A 1-0 B')}")
 
     @pytest.mark.parametrize("arg", ["now", "results"])
     def test_api_failure_replies_with_an_error_string(self, liiga, arg):

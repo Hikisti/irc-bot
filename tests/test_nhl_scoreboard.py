@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from irc_format import bold
 from nhl_command import NHLCommand
 from tests.conftest import make_json_response
 
@@ -178,7 +179,7 @@ class TestEndOfPlayStates:
     def test_over_is_shown_as_over_with_its_score(self, nhl):
         game = score_game(home="NYR", away="TBL", state="OVER", home_score=5, away_score=1,
                           period=3, remaining="00:00", running=False)
-        assert nhl._live_label(game) == "NYR 5-1 TBL over"
+        assert nhl._live_label(game) == f"{bold('NYR 5-1 TBL')} over"
 
     @pytest.mark.parametrize("period, ptype, expected", [(1, "REG", "1st end"), (3, "REG", "3rd end"), (4, "OT", "OT end")])
     def test_a_stopped_clock_at_zero_is_the_end_of_the_period(self, nhl, period, ptype, expected):
@@ -204,21 +205,21 @@ class TestEndOfPlayStates:
         later = score_game(2, "COL", "LAK", "FUT", start="2026-10-02T02:00:00Z")
         with scores(nhl, {eastern_dates()[0]: [over, later], eastern_dates()[1]: []}):
             text = nhl._board_messages()[0]
-        assert text.index("Live: NYR 5-1 TBL over") < text.index("Upcoming: ")
+        assert text.index(f"Live: {bold('NYR 5-1 TBL')} over") < text.index("Upcoming: ")
         assert "NYR-TBL" not in text.split("Upcoming:")[1]
 
     def test_an_unknown_state_is_live_with_its_name_never_upcoming(self, nhl):
         odd = score_game(1, "A", "B", "WEIRD", 1, 0, period=1, remaining="10:00")
         with scores(nhl, {eastern_dates()[0]: [odd], eastern_dates()[1]: []}):
             text = nhl._board_messages()[0]
-        assert text == "Live: A 1-0 B [WEIRD]"
+        assert text == f"Live: {bold('A 1-0 B')} [WEIRD]"
 
     @pytest.mark.parametrize("schedule_state", ["PPD", "CNCL", "TBD"])
     def test_a_game_that_will_not_be_played_stays_in_the_upcoming_group(self, nhl, schedule_state):
         # a game state that would otherwise count as live, but the schedule says it is not being played
         game = score_game(1, "A", "B", "WEIRD", schedule_state=schedule_state)
         with scores(nhl, {eastern_dates()[0]: [game], eastern_dates()[1]: []}):
-            assert nhl._board_messages() == ["Upcoming: 02:00 A-B"]
+            assert nhl._board_messages() == [f"Upcoming: 02:00 {bold('A-B')}"]
 
     def test_results_count_an_over_game_as_still_on(self, nhl):
         done = score_game(1, "PHI", "PIT", "OFF", 0, 7)
@@ -229,37 +230,37 @@ class TestEndOfPlayStates:
     def test_an_over_game_from_yesterdays_slate_is_included(self, nhl):
         over = score_game(9, "EDM", "VAN", "OVER", 3, 2, date=YESTERDAY, period=3, remaining="00:00", running=False)
         with scores(nhl, {eastern_dates()[0]: [], eastern_dates()[1]: [over]}):
-            assert "EDM 3-2 VAN over" in nhl._board_messages()[0]
+            assert f"{bold('EDM 3-2 VAN')} over" in nhl._board_messages()[0]
 
 
 class TestLabels:
     def test_live_label_has_score_and_status(self, nhl):
         game = score_game(home="TOR", away="NYI", state="LIVE", home_score=2, away_score=1,
                           period=2, remaining="12:34")
-        assert nhl._live_label(game) == "TOR 2-1 NYI 2nd 12:34 left"
+        assert nhl._live_label(game) == f"{bold('TOR 2-1 NYI')} 2nd 12:34 left"
 
     def test_live_game_without_scores_shows_just_the_matchup(self, nhl):
         game = score_game(home="TOR", away="NYI", state="LIVE", period=1, remaining="19:59")
-        assert nhl._live_label(game) == "TOR-NYI 1st 19:59 left"
+        assert nhl._live_label(game) == f"{bold('TOR-NYI')} 1st 19:59 left"
 
     def test_live_label_without_period_data_has_no_trailing_space(self, nhl):
         game = score_game(home="TOR", away="NYI", state="LIVE", home_score=0, away_score=0)
-        assert nhl._live_label(game) == "TOR 0-0 NYI"
+        assert nhl._live_label(game) == bold("TOR 0-0 NYI")
 
     def test_final_label(self, nhl):
         assert nhl._final_label(score_game(home="PHI", away="PIT", state="OFF", home_score=0, away_score=7,
-                                           last_period="REG")) == "PHI 0-7 PIT"
+                                           last_period="REG")) == bold("PHI 0-7 PIT")
 
     @pytest.mark.parametrize("kind", ["OT", "SO"])
     def test_final_label_marks_overtime_and_shootout(self, nhl, kind):
         game = score_game(home="PHI", away="PIT", state="FINAL", home_score=3, away_score=2, last_period=kind)
-        assert nhl._final_label(game) == f"PHI 3-2 PIT ({kind})"
+        assert nhl._final_label(game) == f"{bold('PHI 3-2 PIT')} ({kind})"
 
     def test_final_without_scores_shows_just_the_matchup(self, nhl):
-        assert nhl._final_label(score_game(home="PHI", away="PIT", state="OFF")) == "PHI-PIT"
+        assert nhl._final_label(score_game(home="PHI", away="PIT", state="OFF")) == bold("PHI-PIT")
 
     def test_missing_team_data_does_not_crash(self, nhl):
-        assert nhl._final_label({"gameState": "OFF"}) == "?-?"
+        assert nhl._final_label({"gameState": "OFF"}) == bold("?-?")
 
 
 class TestBoard:
@@ -272,7 +273,7 @@ class TestBoard:
 
         assert len(messages) == 1
         text = messages[0]
-        assert text.index("Live: TOR 2-1 NYI 2nd 12:34 left") < text.index("Final: PHI 0-7 PIT") < text.index("Upcoming: ")
+        assert text.index(f"Live: {bold('TOR 2-1 NYI')} 2nd 12:34 left") < text.index(f"Final: {bold('PHI 0-7 PIT')}") < text.index("Upcoming: ")
         assert "COL-LAK" in text
         assert " || " in text
 
@@ -280,7 +281,7 @@ class TestBoard:
         done = score_game(2, "PHI", "PIT", "OFF", 0, 7)
         with scores(nhl, {eastern_dates()[0]: [done], eastern_dates()[1]: []}):
             text = nhl._board_messages()[0]
-        assert text == "Final: PHI 0-7 PIT"
+        assert text == f"Final: {bold('PHI 0-7 PIT')}"
 
     def test_upcoming_is_grouped_by_helsinki_start_time(self, nhl):
         a = score_game(1, "A", "B", "FUT", start="2026-10-01T23:00:00Z")
@@ -288,12 +289,12 @@ class TestBoard:
         c = score_game(3, "E", "F", "FUT", start="2026-10-02T02:00:00Z")
         with scores(nhl, {eastern_dates()[0]: [a, b, c], eastern_dates()[1]: []}):
             text = nhl._board_messages()[0]
-        assert text == "Upcoming: 02:00 A-B, C-D | 05:00 E-F"
+        assert text == f"Upcoming: 02:00 {bold('A-B')}, {bold('C-D')} | 05:00 {bold('E-F')}"
 
     def test_crit_counts_as_live(self, nhl):
         g = score_game(1, "A", "B", "CRIT", 1, 1, period=3, remaining="00:40")
         with scores(nhl, {eastern_dates()[0]: [g], eastern_dates()[1]: []}):
-            assert nhl._board_messages()[0].startswith("Live: A 1-1 B 3rd 00:40 left")
+            assert nhl._board_messages()[0].startswith(f"Live: {bold('A 1-1 B')} 3rd 00:40 left")
 
     def test_a_game_from_yesterdays_slate_still_in_progress_is_included(self, nhl):
         spill = score_game(9, "EDM", "VAN", "LIVE", 1, 0, date=YESTERDAY, period=3, remaining="05:00")
@@ -306,7 +307,7 @@ class TestBoard:
     def test_yesterday_failing_still_shows_today(self, nhl):
         g = score_game(1, "A", "B", "FUT")
         with scores(nhl, {eastern_dates()[0]: [g], eastern_dates()[1]: None}):
-            assert nhl._board_messages() == ["Upcoming: 02:00 A-B"]
+            assert nhl._board_messages() == [f"Upcoming: 02:00 {bold('A-B')}"]
 
     def test_today_failing_is_none(self, nhl):
         with scores(nhl, {eastern_dates()[0]: None}):
@@ -355,20 +356,20 @@ class TestResults:
         ot = score_game(2, "TOR", "NYI", "FINAL", 2, 1, last_period="OT", start="2026-09-30T23:30:00Z")
         with scores(nhl, {eastern_dates()[0]: [ot, done]}):
             messages = nhl._results_messages()
-        assert messages == ["NHL results 1.10.: TOR 2-1 NYI (OT), PHI 0-7 PIT"]  # same start: input order kept
+        assert messages == [f"NHL results 1.10.: {bold('TOR 2-1 NYI')} (OT), {bold('PHI 0-7 PIT')}"]  # same start: input order kept
 
     def test_falls_back_to_yesterday_when_today_has_nothing_finished(self, nhl):
         today_upcoming = score_game(1, "A", "B", "FUT")
         last_night = score_game(2, "PHI", "PIT", "OFF", 0, 7, date=YESTERDAY, start="2026-09-30T23:30:00Z")
         with scores(nhl, {eastern_dates()[0]: [today_upcoming], eastern_dates()[1]: [last_night]}):
             messages = nhl._results_messages()
-        assert messages == ["NHL results 1.10.: PHI 0-7 PIT"]
+        assert messages == [f"NHL results 1.10.: {bold('PHI 0-7 PIT')}"]
 
     def test_skips_off_days(self, nhl):
         far = score_game(2, "PHI", "PIT", "OFF", 1, 0, start="2026-09-28T23:30:00Z")
         d = eastern_dates()
         with scores(nhl, {d[0]: [], d[1]: [], d[2]: [], d[3]: [far]}):
-            assert nhl._results_messages() == ["NHL results 29.9.: PHI 1-0 PIT"]
+            assert nhl._results_messages() == [f"NHL results 29.9.: {bold('PHI 1-0 PIT')}"]
 
     def test_games_still_on_are_counted_not_listed(self, nhl):
         done = score_game(1, "PHI", "PIT", "OFF", 0, 7)
@@ -376,7 +377,7 @@ class TestResults:
         live2 = score_game(3, "COL", "LAK", "CRIT", 2, 2, period=3, remaining="01:00")
         with scores(nhl, {eastern_dates()[0]: [done, live1, live2]}):
             messages = nhl._results_messages()
-        assert messages == ["NHL results 2.10.: PHI 0-7 PIT (2 game(s) still on: !nhl now)"]  # default start is 02:00 Helsinki on the 2nd
+        assert messages == [f"NHL results 2.10.: {bold('PHI 0-7 PIT')} (2 game(s) still on: !nhl now)"]  # default start is 02:00 Helsinki on the 2nd
         assert "TOR" not in messages[0]
 
     def test_a_game_still_on_today_is_counted_when_results_come_from_yesterday(self, nhl):
@@ -456,14 +457,14 @@ class TestExecute:
         with scores(nhl, {eastern_dates()[0]: [g], eastern_dates()[1]: []}):
             result, bot = self._run(nhl, "now")
         assert result is None
-        assert bot.send_message.call_args[0] == ("#nhl.fi", "Upcoming: 02:00 A-B")
+        assert bot.send_message.call_args[0] == ("#nhl.fi", f"Upcoming: 02:00 {bold('A-B')}")
 
     def test_results_sends_the_results(self, nhl):
         g = score_game(1, "PHI", "PIT", "OFF", 0, 7, start="2026-09-30T23:30:00Z")
         with scores(nhl, {eastern_dates()[0]: [g]}):
             result, bot = self._run(nhl, "results")
         assert result is None
-        assert bot.send_message.call_args[0] == ("#nhl.fi", "NHL results 1.10.: PHI 0-7 PIT")
+        assert bot.send_message.call_args[0] == ("#nhl.fi", f"NHL results 1.10.: {bold('PHI 0-7 PIT')}")
 
     def test_arguments_are_case_and_space_insensitive(self, nhl):
         g = score_game(1, "A", "B", "FUT")

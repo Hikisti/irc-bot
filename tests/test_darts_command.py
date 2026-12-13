@@ -5,6 +5,7 @@ import pytest
 import requests
 
 import darts_command
+from irc_format import bold
 from darts_command import (
     MAX_LINE_BYTES,
     DartsCommand,
@@ -108,27 +109,27 @@ class TestLocalStart:
 class TestReply:
     def test_today_results_first_then_the_matches_still_to_play(self):
         assert reply_for("", REPLY, DURING_OPENING_NIGHT) == (
-            "2026/27 World Championship today (Last 128): Cullen 3-1 Morris, Hopp 3-2 Ritchie"
-            " | Still to play: 23:18 Littler-Kist, 00:05 De Graaf-Fidler")
+            f"2026/27 World Championship today (Last 128): {bold('Cullen 3-1 Morris')}, {bold('Hopp 3-2 Ritchie')}"
+            f" | Still to play: 23:18 {bold('Littler-Kist')}, 00:05 {bold('De Graaf-Fidler')}")
 
     def test_a_day_with_no_results_yet_lists_its_matches_with_times(self):
         before = datetime.datetime(2026, 12, 11, 18, 0, tzinfo=UTC)
         pending = [dict(f, status="Fixture", participant1Score=0, participant2Score=0)
                    for f in OPENING_NIGHT]
         assert reply_for("", tournament(("Last 128", pending)), before) == (
-            "2026/27 World Championship today (Last 128): 21:19 Cullen-Morris, 22:10 Hopp-Ritchie,"
-            " 23:18 Littler-Kist, 00:05 De Graaf-Fidler")
+            f"2026/27 World Championship today (Last 128): 21:19 {bold('Cullen-Morris')}, 22:10 {bold('Hopp-Ritchie')},"
+            f" 23:18 {bold('Littler-Kist')}, 00:05 {bold('De Graaf-Fidler')}")
 
     def test_the_day_follows_the_feeds_london_date_not_helsinkis(self):
         # 00:30 in Helsinki is still 11 December at the venue, where the evening's matches are.
         late = datetime.datetime(2026, 12, 11, 22, 30, tzinfo=UTC)
         assert reply_for("", REPLY, late).startswith(
-            "2026/27 World Championship today (Last 128): Cullen 3-1 Morris")
+            f"2026/27 World Championship today (Last 128): {bold('Cullen 3-1 Morris')}")
 
     def test_no_matches_today_points_at_the_next_day(self):
         day_off = datetime.datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
         assert reply_for("", REPLY, day_off) == (
-            "No 2026/27 World Championship matches today. Next (Sun 03/01) (Final): 22:00 TBD-TBD")
+            f"No 2026/27 World Championship matches today. Next (Sun 03/01) (Final): 22:00 {bold('TBD-TBD')}")
 
     def test_after_the_last_match_day(self):
         after = datetime.datetime(2027, 2, 1, 12, 0, tzinfo=UTC)
@@ -140,11 +141,11 @@ class TestReply:
     def test_results_shows_only_the_finished_matches_of_the_latest_day(self):
         next_morning = datetime.datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
         assert reply_for("results", REPLY, next_morning) == (
-            "2026/27 World Championship results Fri 11/12 (Last 128): Cullen 3-1 Morris, Hopp 3-2 Ritchie")
+            f"2026/27 World Championship results Fri 11/12 (Last 128): {bold('Cullen 3-1 Morris')}, {bold('Hopp 3-2 Ritchie')}")
 
     def test_results_today_say_today(self):
         assert reply_for("results", REPLY, DURING_OPENING_NIGHT).startswith(
-            "2026/27 World Championship results today (Last 128): Cullen 3-1 Morris")
+            f"2026/27 World Championship results today (Last 128): {bold('Cullen 3-1 Morris')}")
 
     def test_no_results_yet(self):
         before = datetime.datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
@@ -154,7 +155,7 @@ class TestReply:
 
     def test_next_is_the_following_match_day(self):
         assert reply_for("next", REPLY, DURING_OPENING_NIGHT) == (
-            "2026/27 World Championship next (tomorrow) (Last 128): 14:45 Williams-De Zwaan")
+            f"2026/27 World Championship next (tomorrow) (Last 128): 14:45 {bold('Williams-De Zwaan')}")
 
     def test_nothing_after_the_final(self):
         after = datetime.datetime(2027, 1, 4, 12, 0, tzinfo=UTC)
@@ -163,11 +164,11 @@ class TestReply:
     def test_a_result_without_scores_is_not_a_result(self):
         broken = dict(OPENING_NIGHT[0], participant1Score=None)
         line = reply_for("", tournament(("Last 128", [broken])), DURING_OPENING_NIGHT)
-        assert line == "2026/27 World Championship today (Last 128): 21:19 Cullen-Morris"
+        assert line == f"2026/27 World Championship today (Last 128): 21:19 {bold('Cullen-Morris')}"
 
     def test_a_player_without_a_last_name_falls_back_to_the_first(self):
         odd = dict(OPENING_NIGHT[0], participant2={"firstName": "Morris", "lastName": " "})
-        assert "Cullen 3-1 Morris" in reply_for("", tournament(("Last 128", [odd])), DURING_OPENING_NIGHT)
+        assert bold("Cullen 3-1 Morris") in reply_for("", tournament(("Last 128", [odd])), DURING_OPENING_NIGHT)
 
     def test_a_long_day_is_cut_between_matches(self):
         many = [fixture(str(i), ("Firstname", f"Longsurname{i:02d}"), ("Other", f"Opponentname{i:02d}"),
@@ -176,26 +177,26 @@ class TestReply:
         line = reply_for("", tournament(("Last 128", many)), DURING_OPENING_NIGHT)
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
         assert line.endswith("more)")
-        assert ", Longsurname00 3-2 Opponentname00" not in line  # no item is cut in half
-        assert "Longsurname00 3-2 Opponentname00" in line
+        assert f", {bold('Longsurname00 3-2 Opponentname00')}" not in line  # no item is cut in half
+        assert bold("Longsurname00 3-2 Opponentname00") in line
 
     def test_a_day_the_feed_dated_oddly_is_shown_as_given(self):
         odd = dict(OPENING_NIGHT[4], startDate="2026-12-99")
         assert reply_for("next", tournament(("Last 128", [odd])), DURING_OPENING_NIGHT) == (
-            "2026/27 World Championship next (2026-12-99) (Last 128): Williams-De Zwaan")
+            f"2026/27 World Championship next (2026-12-99) (Last 128): {bold('Williams-De Zwaan')}")
 
     def test_a_lone_surrogate_in_a_name_costs_only_that_character(self):
         # JSON allows "\udXXX" on its own; measuring the line would raise and fail every reply.
         odd = dict(OPENING_NIGHT[0], participant2=player("Tommy", "Mor\udc80ris"))
         reply = tournament(("Last\ud800 128", [odd]), name="World\udfff Championship")
         assert reply_for("", reply, DURING_OPENING_NIGHT) == (
-            "World? Championship today (Last? 128): Cullen 3-1 Mor?ris")
+            f"World? Championship today (Last? 128): {bold('Cullen 3-1 Mor?ris')}")
 
     def test_a_date_at_the_end_of_the_calendar_loses_only_its_time(self):
         last = fixture("1", ("A", "Alpha"), ("B", "Beta"), "9999-12-31", "23:30")
         assert local_start(last) is None
         assert reply_for("next", tournament(("Last 128", [last])), DURING_OPENING_NIGHT) == (
-            "2026/27 World Championship next (Fri 31/12) (Last 128): Alpha-Beta")
+            f"2026/27 World Championship next (Fri 31/12) (Last 128): {bold('Alpha-Beta')}")
 
     def test_oversized_feed_names_keep_the_line_short_and_the_matches_in_it(self):
         long_name = "Ä" * 400

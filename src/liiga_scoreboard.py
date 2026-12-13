@@ -1,6 +1,7 @@
 import datetime
 import time
 
+from irc_format import bold
 from scoreboard import ScoreboardMixin
 
 
@@ -125,7 +126,7 @@ class LiigaScoreboardMixin(ScoreboardMixin):
 
     def _upcoming_summary(self, games) -> str:
         def label(game):
-            text = f"{self._team_name(game, 'homeTeam')}-{self._team_name(game, 'awayTeam')}"
+            text = bold(f"{self._team_name(game, 'homeTeam')}-{self._team_name(game, 'awayTeam')}")
             return f"{text} (not played)" if self._not_played(game) else text
 
         return self._format_start_time_summary(games, self.START_TIME_KEY, label)
@@ -165,7 +166,7 @@ class LiigaScoreboardMixin(ScoreboardMixin):
     def _score_text(self, game) -> str:
         home, away = self._team_name(game, "homeTeam"), self._team_name(game, "awayTeam")
         score = self._score_pair(game)
-        return f"{home}-{away}" if score is None else f"{home} {score[0]}-{score[1]} {away}"
+        return bold(f"{home}-{away}" if score is None else f"{home} {score[0]}-{score[1]} {away}")
 
     def _live_label(self, game) -> str:
         return f"{self._score_text(game)} {period_status(game, self.PERIOD_LABELS)}".strip()

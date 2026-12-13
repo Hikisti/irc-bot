@@ -3,6 +3,7 @@ import time
 
 import requests
 
+from irc_format import bold
 from scoreboard import ScoreboardMixin
 
 
@@ -144,12 +145,12 @@ class NHLScoreboardMixin(ScoreboardMixin):
     def _live_label(self, game) -> str:
         home, away, score = self._teams_and_score(game)
         status = self._live_status(game)
-        text = f"{home}-{away}" if score is None else f"{home} {score[0]}-{score[1]} {away}"
+        text = bold(f"{home}-{away}" if score is None else f"{home} {score[0]}-{score[1]} {away}")
         return f"{text} {status}".strip()
 
     def _final_label(self, game) -> str:
         home, away, score = self._teams_and_score(game)
-        text = f"{home}-{away}" if score is None else f"{home} {score[0]}-{score[1]} {away}"
+        text = bold(f"{home}-{away}" if score is None else f"{home} {score[0]}-{score[1]} {away}")
         last_period = (game.get("gameOutcome") or {}).get("lastPeriodType")
         return f"{text} ({last_period})" if last_period in ("OT", "SO") else text
 
