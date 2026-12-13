@@ -253,6 +253,19 @@ class TestFormatTrending:
                                       {"total_count": 2, "beer": {"beer_name": " "}}])
         assert format_trending(reply["response"]) == f"Trending: {BOLD}C{BOLD} 3 check-ins (via Untappd)"  # no id, no link
 
+    @pytest.mark.parametrize("rating, shown", [(4.36727, "4.37/5, "), (3, "3.00/5, "), (0, ""), (-1, ""),
+                                               (True, ""), ("4.1", ""), (None, "")])
+    def test_a_rating_is_shown_only_when_it_is_a_real_one(self, rating, shown):
+        reply = trending_reply(micro=[trending_item(5, "A", bid=1)])["response"]
+        assert format_trending(reply, ratings={1: rating}) == (
+            f"Trending: {BOLD}A{BOLD} (Brewery) {shown}5 check-ins https://untappd.com/b/beer/1 (via Untappd)")
+
+    def test_an_overlong_first_entry_keeps_its_rating_count_and_link(self):
+        reply = trending_reply(micro=[trending_item(4321, "N" * 500)])["response"]
+        line = format_trending(reply, ratings={4321: 3.9})
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.endswith(f"...{BOLD} 3.90/5, 4321 check-ins https://untappd.com/b/beer/4321 (via Untappd)")
+
     def test_a_true_or_text_id_gets_no_link(self):
         reply = trending_reply(micro=[trending_item(5, "A", bid=True), trending_item(4, "B", bid="7")])
         assert format_trending(reply["response"]) == (
@@ -287,15 +300,61 @@ class TestTrendingCommand:
         assert TrendingCommand.ALLOW_ARGS is False
         assert TrendingCommand.HELP == "!trending"
 
-    def test_one_call_then_from_memory(self, trending_command):
+    def test_the_list_then_each_beers_rating_then_from_memory(self, trending_command):
         body = trending_reply(micro=[trending_item(7, "Beer")])
+        with patch.object(trending_command.session, "get", side_effect=replies(body, info_reply(bid=7))) as get:
+            line = (f"Trending: {BOLD}Beer{BOLD} (Brewery) 4.37/5, 7 check-ins https://untappd.com/b/beer/7"
+                    " (via Untappd)")
+            assert trending_command.execute() == line
+            assert trending_command.execute() == line
+        assert get.call_count == 2
+        first, second = get.call_args_list
+        assert first.args[0] == "https://api.untappd.com/v4/beer/trending"
+        assert first.kwargs["params"] == {"client_id": "test-id", "client_secret": "test-secret"}
+        assert second.args[0] == "https://api.untappd.com/v4/beer/info/7"
+
+    def test_each_of_the_three_beers_shown_gets_its_own_rating(self, trending_command):
+        body = trending_reply(micro=[trending_item(9, "A"), trending_item(8, "B"), trending_item(7, "C"),
+                                     trending_item(6, "D")])
+        infos = [info_reply(bid=9, rating_score=4.1), info_reply(bid=8, rating_score=3.456),
+                 info_reply(bid=7, rating_score=0)]
+        with patch.object(trending_command.session, "get", side_effect=replies(body, *infos)) as get:
+            line = trending_command.execute()
+        assert get.call_count == 4  # not the fourth beer, which isn't shown
+        assert f"{BOLD}A{BOLD} (Brewery) 4.10/5, 9 check-ins" in line
+        assert f"{BOLD}B{BOLD} (Brewery) 3.46/5, 8 check-ins" in line
+        assert f"{BOLD}C{BOLD} (Brewery) 7 check-ins" in line  # 0: nobody has rated it yet
+        assert "D" not in line.replace("(via Untappd)", "")
+
+    def test_a_failed_rating_lookup_leaves_the_rest_without_one_and_the_line_still_goes_out(self, trending_command):
+        body = trending_reply(micro=[trending_item(9, "A"), trending_item(8, "B"), trending_item(7, "C")])
+        failing = untappd_response({}, status_code=503, reason="Unavailable")
+        with patch.object(trending_command.session, "get",
+                          side_effect=replies(body, info_reply(bid=9), failing)) as get:
+            line = trending_command.execute()
+        assert get.call_count == 3  # no call for C after B's failed
+        assert f"{BOLD}A{BOLD} (Brewery) 4.37/5, 9 check-ins" in line
+        assert f"{BOLD}B{BOLD} (Brewery) 8 check-ins" in line and f"{BOLD}C{BOLD} (Brewery) 7 check-ins" in line
+
+    @pytest.mark.parametrize("spare, calls", [(0, 4), (-1, 1)])
+    def test_ratings_are_asked_for_only_while_the_reserve_stays_whole(self, trending_command, fresh_budget,
+                                                                       spare, calls):
+        # After the list's own call, the three ratings need RATINGS_RESERVE + 3 calls still available.
+        for _ in range(fresh_budget.max_calls - 1 - beer_module.RATINGS_RESERVE - 3 - spare):
+            fresh_budget.take()
+        body = trending_reply(micro=[trending_item(9, "A"), trending_item(8, "B"), trending_item(7, "C")])
+        infos = [info_reply(bid=bid) for bid in (9, 8, 7)]
+        with patch.object(trending_command.session, "get", side_effect=replies(body, *infos)) as get:
+            line = trending_command.execute()
+        assert get.call_count == calls
+        rated = f"Trending: {BOLD}A{BOLD} (Brewery) 4.37/5, 9 check-ins"
+        assert line.startswith(rated if calls == 4 else f"Trending: {BOLD}A{BOLD} (Brewery) 9 check-ins")
+
+    def test_beers_without_an_id_get_no_rating_lookup(self, trending_command):
+        body = trending_reply(micro=[trending_item(9, "A", bid="x")])
         with patch.object(trending_command.session, "get", side_effect=replies(body)) as get:
-            line = f"Trending: {BOLD}Beer{BOLD} (Brewery) 7 check-ins https://untappd.com/b/beer/7 (via Untappd)"
-            assert trending_command.execute() == line
-            assert trending_command.execute() == line
+            assert trending_command.execute() == f"Trending: {BOLD}A{BOLD} (Brewery) 9 check-ins (via Untappd)"
         assert get.call_count == 1
-        assert get.call_args.args[0] == "https://api.untappd.com/v4/beer/trending"
-        assert get.call_args.kwargs["params"] == {"client_id": "test-id", "client_secret": "test-secret"}
 
     def test_an_empty_or_odd_reply_is_an_error_line_and_not_remembered(self, trending_command):
         with patch.object(trending_command.session, "get", side_effect=replies({}, {"response": {}})) as get:

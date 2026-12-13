@@ -52,9 +52,14 @@ def _text(value):
     return value if isinstance(value, str) and value.strip() else None
 
 
+def _is_rating(value):
+    """Whether `value` is a rating to show: Untappd sends 0 for a beer nobody has rated yet."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
 def _score(rating, checkins):
     """ "4.37/5 from 382k check-ins", "4.37/5" without check-ins, or "no rating yet"."""
-    if not isinstance(rating, (int, float)) or isinstance(rating, bool) or rating <= 0:
+    if not _is_rating(rating):
         return "no rating yet"
     score = f"{rating:.2f}/5"
     if _is_int(checkins) and checkins > 0:
@@ -136,12 +141,13 @@ def format_brewery(brewery):
     return _line("Brewery: ", name, details, f" - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}")
 
 
-def format_trending(reply, limit=3, max_bytes=MAX_LINE_BYTES):
-    """The reply line for a `/beer/trending` reply: both of its lists (`macro`, `micro`; Untappd's
-    "macro" holds craft beers too) merged, most check-ins first, as many of the top `limit` as fit in
-    `max_bytes`, each with its link when its id is a number; a first entry too long on its own has its
-    name cut, never its count or link. An entry without a name or count is skipped. None when nothing
-    is left. Three, not five: a link is about 35 bytes, and five entries with links would pass the cap."""
+TRENDING_LIMIT = 3
+
+
+def trending_entries(reply):
+    """The beers of a `/beer/trending` reply as (count, bid or None, name, label) tuples: both of its
+    lists (`macro`, `micro`; Untappd's "macro" holds craft beers too) merged, each beer once, most
+    check-ins first. An entry without a name or count is skipped; a bid that isn't a number is None."""
     entries = []
     seen = set()
     for group in ("macro", "micro"):
@@ -160,24 +166,36 @@ def format_trending(reply, limit=3, max_bytes=MAX_LINE_BYTES):
                 continue
             brewery_name = brewery.get("brewery_name") if isinstance(brewery, dict) else None
             bid = beer.get("bid")
-            has_id = isinstance(bid, int) and not isinstance(bid, bool)
-            identity = bid if has_id else name
+            bid = bid if _is_int(bid) else None
+            identity = bid if bid is not None else name
             if identity in seen:
                 continue
             seen.add(identity)
             label = f"{name} ({brewery_name})" if isinstance(brewery_name, str) and brewery_name.strip() else name
-            # The site redirects /b/<anything>/<bid> to the beer's own page, as in format_beer().
-            link = f" https://untappd.com/b/beer/{bid}" if has_id else ""
-            entries.append((count, name, label, link))
+            entries.append((count, bid, name, label))
     entries.sort(key=lambda entry: entry[0], reverse=True)
+    return entries
 
+
+def format_trending(reply, limit=TRENDING_LIMIT, max_bytes=MAX_LINE_BYTES, ratings=None):
+    """The reply line for a `/beer/trending` reply: as many of the top `limit` beers as fit in
+    `max_bytes`, each with its rating when `ratings` ({bid: rating}) has a usable one, its recent
+    check-ins, and its link when its id is a number; a first entry too long on its own has its name cut,
+    never its rating, count or link. None when nothing is left. Three, not five: a link is about 35
+    bytes, and five entries with links would pass the cap."""
+    ratings = ratings if isinstance(ratings, dict) else {}
     shown = []
-    for count, name, label, link in entries[:limit]:
-        candidate = shown + [f"{bold_name(label, name)} {count} check-ins{link}"]
+    for count, bid, name, label in trending_entries(reply)[:limit]:
+        rating = ratings.get(bid)
+        score = f"{rating:.2f}/5, " if _is_rating(rating) else ""
+        # The site redirects /b/<anything>/<bid> to the beer's own page, as in format_beer().
+        link = f" https://untappd.com/b/beer/{bid}" if bid is not None else ""
+        after = f" {score}{count} check-ins{link}"
+        candidate = shown + [f"{bold_name(label, name)}{after}"]
         if len(_trending_line(candidate).encode("utf-8")) > max_bytes:
             if not shown:
-                room = max_bytes - len(_trending_line([f" {count} check-ins{link}"]).encode("utf-8")) - 2 * len(BOLD)
-                shown = [f"{bold_name(cut_to_bytes(label, room), name)} {count} check-ins{link}"]
+                room = max_bytes - len(_trending_line([after]).encode("utf-8")) - 2 * len(BOLD)
+                shown = [f"{bold_name(cut_to_bytes(label, room), name)}{after}"]
             break
         shown = candidate
     return _trending_line(shown) if shown else None
@@ -206,15 +224,19 @@ class CallBudget:
 
     def take(self):
         """True, and the call is counted, when a call may be made now."""
+        if not self.available():
+            return False
+        self._calls.append(self.clock())
+        return True
+
+    def available(self):
+        """How many calls may be made now: none while paused."""
         now = self.clock()
         if self._paused_until is not None and now < self._paused_until:
-            return False
+            return 0
         while self._calls and now - self._calls[0] >= self.window:
             self._calls.popleft()
-        if len(self._calls) >= self.max_calls:
-            return False
-        self._calls.append(now)
-        return True
+        return max(self.max_calls - len(self._calls), 0)
 
     def spent(self):
         """Untappd said the key has no calls left: stop calling for a while."""
@@ -231,6 +253,9 @@ def remaining_calls(headers):
 
 # One budget for the whole bot: the three commands are separate instances but share the key.
 BUDGET = CallBudget()
+# !trending asks for its beers' ratings (one call each) only while this many calls would still be left
+# for !beer and !brewery, which have no other way to answer.
+RATINGS_RESERVE = 30
 # Our count starts from zero at every restart and doesn't see the key used anywhere else, so the
 # pause comes as soon as Untappd's own count gets this low, not only at zero.
 LOW_REMAINING = 10
@@ -380,7 +405,9 @@ class BreweryCommand(UntappdClient):
 
 
 class TrendingCommand(UntappdClient):
-    """The beers with the most recent check-ins on Untappd: one call, no input."""
+    """The beers with the most recent check-ins on Untappd, each with its rating: the trending call,
+    then a beer-info call for each beer shown, because the trending reply carries no rating (checked
+    live 2026-12-13). No input."""
 
     ALIASES = ("!trending",)
     ALLOW_ARGS = False
@@ -389,11 +416,34 @@ class TrendingCommand(UntappdClient):
     def _trending(self):
         line = self._cached("trending")
         if line is None:
-            line = format_trending(self._get("/beer/trending", {}))
+            reply = self._get("/beer/trending", {})
+            bids = [bid for _, bid, _, _ in trending_entries(reply)[:TRENDING_LIMIT] if bid is not None]
+            line = format_trending(reply, ratings=self._ratings(bids))
             if line is None:
                 return UNEXPECTED_REPLY
             self._store("trending", line)
         return line
+
+    def _ratings(self, bids):
+        """{bid: rating} for as many of `bids` as can be had. None are asked for when fewer than
+        RATINGS_RESERVE calls would be left, and none after the first lookup that fails: a missing
+        rating only leaves it out of the line, never the line itself. One after another, not
+        concurrently: three calls at most once per CACHE_SECONDS, and the call budget and the cache
+        aren't made for threads."""
+        ratings = {}
+        if BUDGET.available() < RATINGS_RESERVE + len(bids):
+            return ratings
+        for bid in bids:
+            try:
+                info = self._info(f"/beer/info/{bid}", "beer")
+            except Exception as e:
+                print(f"Untappd: a trending beer's rating lookup failed ({type(e).__name__}), "
+                      f"showing the rest without one")
+                break
+            rating = info.get("rating_score") if isinstance(info, dict) else None
+            if _is_rating(rating):
+                ratings[bid] = rating
+        return ratings
 
     def execute(self, args=None):
         return self._answer(self._trending)
