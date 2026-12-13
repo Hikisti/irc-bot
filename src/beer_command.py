@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 from base_command import BaseCommand
 from http_session import DEFAULT_TIMEOUT_SECONDS, make_session
+from irc_format import BOLD, bold
 from request_errors import format_request_error
 
 ATTRIBUTION = "(via Untappd)"
@@ -70,15 +71,25 @@ def cut_to_bytes(text, max_bytes):
     return raw[:max(max_bytes - 3, 0)].decode("utf-8", errors="ignore").rstrip() + "..."
 
 
-def _line(head, tail):
-    """`head` + `tail` within MAX_LINE_BYTES, by cutting `head` (the label and the catalogue text):
-    the tail (score, link, attribution) is always whole."""
-    return cut_to_bytes(head, MAX_LINE_BYTES - len(tail.encode("utf-8"))) + tail
+def bold_name(text, name):
+    """`text`, already cut to its length, with `name` at its start in bold; all of it in bold when the
+    cut went into the name. Bold goes on after the cut, so a cut never drops the closing code and leaves
+    the rest of the line bold."""
+    return bold(name) + text[len(name):] if text.startswith(name) else bold(text)
 
 
-def _titled(name, details):
+def _line(label, name, rest, tail):
+    """`label` + `name` + `rest` + `tail` within MAX_LINE_BYTES, with the name in bold, by cutting the
+    name and `rest` (the catalogue text): the label and the tail (score, link, attribution) are always
+    whole."""
+    room = MAX_LINE_BYTES - len(f"{label}{tail}".encode("utf-8")) - 2 * len(BOLD)
+    return label + bold_name(cut_to_bytes(name + rest, room), name) + tail
+
+
+def _details(details):
+    """ " (style, 5%, brewery)" from the details given, or "" when there are none."""
     details = [detail for detail in details if _text(detail)]
-    return f"{name} ({', '.join(details)})" if details else name
+    return f" ({', '.join(details)})" if details else ""
 
 
 def format_beer(beer):
@@ -93,7 +104,7 @@ def format_beer(beer):
 
     brewery = beer.get("brewery")
     brewery_name = brewery.get("brewery_name") if isinstance(brewery, dict) else None
-    title = _titled(name, (beer.get("beer_style"), format_abv(beer.get("beer_abv")), brewery_name))
+    details = _details((beer.get("beer_style"), format_abv(beer.get("beer_abv")), brewery_name))
     stats = beer.get("stats")
     score = _score(beer.get("rating_score"), stats.get("total_count") if isinstance(stats, dict) else None)
 
@@ -103,7 +114,7 @@ def format_beer(beer):
     if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9-]+", slug) or len(slug) > MAX_SLUG_CHARS:
         slug = "beer"
     link = f"https://untappd.com/b/{slug}/{bid}"
-    return _line(f"Beer: {title}", f" - {score} - {link} {ATTRIBUTION}")
+    return _line("Beer: ", name, details, f" - {score} - {link} {ATTRIBUTION}")
 
 
 def format_brewery(brewery):
@@ -116,13 +127,13 @@ def format_brewery(brewery):
 
     location = brewery.get("location")
     city = location.get("brewery_city") if isinstance(location, dict) else None
-    title = _titled(name, (brewery.get("brewery_type"), city, brewery.get("country_name")))
+    details = _details((brewery.get("brewery_type"), city, brewery.get("country_name")))
     rating = brewery.get("rating")
     stats = brewery.get("stats")
     score = _score(rating.get("rating_score") if isinstance(rating, dict) else None,
                    stats.get("total_count") if isinstance(stats, dict) else None)
     # The site redirects /brewery/<id> to the brewery's own page (checked 2026-12-09).
-    return _line(f"Brewery: {title}", f" - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}")
+    return _line("Brewery: ", name, details, f" - {score} - https://untappd.com/brewery/{brewery_id} {ATTRIBUTION}")
 
 
 def format_trending(reply, limit=3, max_bytes=MAX_LINE_BYTES):
@@ -157,23 +168,23 @@ def format_trending(reply, limit=3, max_bytes=MAX_LINE_BYTES):
             label = f"{name} ({brewery_name})" if isinstance(brewery_name, str) and brewery_name.strip() else name
             # The site redirects /b/<anything>/<bid> to the beer's own page, as in format_beer().
             link = f" https://untappd.com/b/beer/{bid}" if has_id else ""
-            entries.append((count, label, link))
+            entries.append((count, name, label, link))
     entries.sort(key=lambda entry: entry[0], reverse=True)
 
     shown = []
-    for count, label, link in entries[:limit]:
-        candidate = shown + [f"{label} {count}{link}"]
+    for count, name, label, link in entries[:limit]:
+        candidate = shown + [f"{bold_name(label, name)} {count} check-ins{link}"]
         if len(_trending_line(candidate).encode("utf-8")) > max_bytes:
             if not shown:
-                room = max_bytes - len(_trending_line([f" {count}{link}"]).encode("utf-8"))
-                shown = [f"{cut_to_bytes(label, room)} {count}{link}"]
+                room = max_bytes - len(_trending_line([f" {count} check-ins{link}"]).encode("utf-8")) - 2 * len(BOLD)
+                shown = [f"{bold_name(cut_to_bytes(label, room), name)} {count} check-ins{link}"]
             break
         shown = candidate
     return _trending_line(shown) if shown else None
 
 
 def _trending_line(entries):
-    return f"Trending: {', '.join(entries)} (check-ins lately, via Untappd)"
+    return f"Trending: {', '.join(entries)} {ATTRIBUTION}"
 
 
 class CallBudget:

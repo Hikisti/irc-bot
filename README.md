@@ -239,9 +239,10 @@ Untappd link, e.g. `Brewery: Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.
 https://untappd.com/brewery/58973 (via Untappd)`. It also takes two calls and is kept for 10 minutes.
 
 `!trending` lists the three beers with the most recent check-ins on Untappd, from both of its trending
-lists (big breweries and craft) merged, each with its Untappd link, e.g. `Trending: Light the Lamp (Mason
-Ale Works) 624 https://untappd.com/b/beer/6293445, ... (check-ins lately, via Untappd)`. It takes one call,
-and the list is kept for 10 minutes.
+lists (big breweries and craft) merged, each with its recent check-ins and its Untappd link, e.g.
+`Trending: Light the Lamp (Mason Ale Works) 624 check-ins https://untappd.com/b/beer/6293445, ... (via
+Untappd)`. Untappd doesn't say over what period it counts them. It takes one call, and the list is kept
+for 10 minutes. In all three Untappd replies the beer's or brewery's name is in bold.
 
 `!nhl start` polls today's NHL games every 30s in the channel it was started in (same lifecycle,
 early-start guard, and already-finished guard as `!liiga start`), announcing goals and final scores

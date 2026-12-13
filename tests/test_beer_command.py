@@ -4,6 +4,7 @@ import pytest
 import requests
 
 import beer_command as beer_module
+from irc_format import BOLD
 from beer_command import (MAX_LINE_BYTES, CallBudget, cut_to_bytes, remaining_calls, BeerCommand, BreweryCommand, TrendingCommand, format_abv, format_beer, format_brewery,
                           format_count, format_trending)
 from tests.conftest import make_json_response
@@ -37,7 +38,7 @@ def info_reply(**overrides):
     return {"meta": {"code": 200}, "response": {"beer": beer}}
 
 
-EXPECTED = ("Beer: KBS (Stout - Imperial / Double, 12%, Founders Brewing Co.) - 4.37/5 from 382k check-ins - "
+EXPECTED = (f"Beer: {BOLD}KBS{BOLD} (Stout - Imperial / Double, 12%, Founders Brewing Co.) - 4.37/5 from 382k check-ins - "
             "https://untappd.com/b/founders-brewing-co-kbs/3839 (via Untappd)")
 
 
@@ -76,7 +77,7 @@ class TestFormatting:
     def test_missing_fields_are_left_out_not_an_error(self):
         line = format_beer({"bid": 5, "beer_name": "Mystery", "beer_abv": None, "brewery": None,
                             "stats": "?", "rating_score": None})
-        assert line == "Beer: Mystery - no rating yet - https://untappd.com/b/beer/5 (via Untappd)"
+        assert line == f"Beer: {BOLD}Mystery{BOLD} - no rating yet - https://untappd.com/b/beer/5 (via Untappd)"
 
     def test_unrated_beer_says_so(self):
         line = format_beer({**info_reply()["response"]["beer"], "rating_score": 0})
@@ -232,9 +233,9 @@ class TestFormatTrending:
             micro=[trending_item(624, "Light the Lamp", "Mason Ale Works"), trending_item(419, "Hollows", "The Hollows"),
                    trending_item(320, "Ein Pale Ale", "Einbecker")])["response"]
         assert format_trending(reply) == (
-            "Trending: Light the Lamp (Mason Ale Works) 624 https://untappd.com/b/beer/624, "
-            "Hollows (The Hollows) 419 https://untappd.com/b/beer/419, "
-            "Radar Screen (Moersleutel) 379 https://untappd.com/b/beer/379 (check-ins lately, via Untappd)")
+            f"Trending: {BOLD}Light the Lamp{BOLD} (Mason Ale Works) 624 check-ins https://untappd.com/b/beer/624, "
+            f"{BOLD}Hollows{BOLD} (The Hollows) 419 check-ins https://untappd.com/b/beer/419, "
+            f"{BOLD}Radar Screen{BOLD} (Moersleutel) 379 check-ins https://untappd.com/b/beer/379 (via Untappd)")
 
     def test_more_can_be_asked_for_within_the_cap(self):
         reply = trending_reply(micro=[trending_item(10 - i, f"B{i}") for i in range(5)])["response"]
@@ -243,18 +244,19 @@ class TestFormatTrending:
     def test_a_beer_in_both_lists_is_shown_once(self):
         reply = trending_reply(macro=[trending_item(5, "Same", bid=1)], micro=[trending_item(5, "Same", bid=1)])
         assert format_trending(reply["response"]) == (
-            "Trending: Same (Brewery) 5 https://untappd.com/b/beer/1 (check-ins lately, via Untappd)")
+            f"Trending: {BOLD}Same{BOLD} (Brewery) 5 check-ins https://untappd.com/b/beer/1 (via Untappd)")
 
     def test_odd_entries_are_skipped(self):
         reply = trending_reply(macro=["x", {"beer": None}, {"total_count": "5", "beer": {"beer_name": "A"}},
                                       {"total_count": True, "beer": {"beer_name": "B"}},
                                       {"total_count": 3, "beer": {"beer_name": "C", "bid": [1]}, "brewery": None},
                                       {"total_count": 2, "beer": {"beer_name": " "}}])
-        assert format_trending(reply["response"]) == "Trending: C 3 (check-ins lately, via Untappd)"  # no id, no link
+        assert format_trending(reply["response"]) == f"Trending: {BOLD}C{BOLD} 3 check-ins (via Untappd)"  # no id, no link
 
     def test_a_true_or_text_id_gets_no_link(self):
         reply = trending_reply(micro=[trending_item(5, "A", bid=True), trending_item(4, "B", bid="7")])
-        assert format_trending(reply["response"]) == "Trending: A (Brewery) 5, B (Brewery) 4 (check-ins lately, via Untappd)"
+        assert format_trending(reply["response"]) == (
+            f"Trending: {BOLD}A{BOLD} (Brewery) 5 check-ins, {BOLD}B{BOLD} (Brewery) 4 check-ins (via Untappd)")
 
     @pytest.mark.parametrize("reply", [None, [], {}, {"macro": None, "micro": {"items": "x"}}, trending_reply()["response"]])
     def test_nothing_to_show_gives_none(self, reply):
@@ -270,7 +272,8 @@ class TestFormatTrending:
         reply = trending_reply(micro=[trending_item(4321, "N" * 500)])["response"]
         line = format_trending(reply)
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
-        assert line.endswith("... 4321 https://untappd.com/b/beer/4321 (check-ins lately, via Untappd)")
+        assert line.startswith(f"Trending: {BOLD}NNN")
+        assert line.endswith(f"...{BOLD} 4321 check-ins https://untappd.com/b/beer/4321 (via Untappd)")
 
     def test_the_cap_counts_bytes_not_characters(self):
         reply = trending_reply(micro=[trending_item(100 - i, "Ä" * 80) for i in range(5)])["response"]
@@ -287,10 +290,9 @@ class TestTrendingCommand:
     def test_one_call_then_from_memory(self, trending_command):
         body = trending_reply(micro=[trending_item(7, "Beer")])
         with patch.object(trending_command.session, "get", side_effect=replies(body)) as get:
-            assert trending_command.execute() == (
-                "Trending: Beer (Brewery) 7 https://untappd.com/b/beer/7 (check-ins lately, via Untappd)")
-            assert trending_command.execute() == (
-                "Trending: Beer (Brewery) 7 https://untappd.com/b/beer/7 (check-ins lately, via Untappd)")
+            line = f"Trending: {BOLD}Beer{BOLD} (Brewery) 7 check-ins https://untappd.com/b/beer/7 (via Untappd)"
+            assert trending_command.execute() == line
+            assert trending_command.execute() == line
         assert get.call_count == 1
         assert get.call_args.args[0] == "https://api.untappd.com/v4/beer/trending"
         assert get.call_args.kwargs["params"] == {"client_id": "test-id", "client_secret": "test-secret"}
@@ -336,7 +338,7 @@ def brewery_info_reply(**overrides):
     return {"response": {"brewery": brewery}}
 
 
-BREWERY_LINE = ("Brewery: Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins - "
+BREWERY_LINE = (f"Brewery: {BOLD}Sori Brewing{BOLD} (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins - "
                 "https://untappd.com/brewery/58973 (via Untappd)")
 
 
@@ -354,7 +356,7 @@ class TestFormatBrewery:
     def test_missing_fields_are_left_out(self):
         line = format_brewery({"brewery_id": 1, "brewery_name": "Tiny", "location": None, "rating": [],
                                "stats": None, "country_name": 5})
-        assert line == "Brewery: Tiny - no rating yet - https://untappd.com/brewery/1 (via Untappd)"
+        assert line == f"Brewery: {BOLD}Tiny{BOLD} - no rating yet - https://untappd.com/brewery/1 (via Untappd)"
 
     @pytest.mark.parametrize("brewery", [{}, {"brewery_name": "X"}, {"brewery_id": 1},
                                          {"brewery_id": "1", "brewery_name": "X"}, {"brewery_id": 1, "brewery_name": ""}])
@@ -516,11 +518,11 @@ class TestTheLineNeverStartsWithCatalogueText:
 
     def test_a_beer_named_like_a_tracker_line(self):
         line = format_beer({**info_reply()["response"]["beer"], "beer_name": "FINAL: Kärpät 3-2 Tappara"})
-        assert line.startswith("Beer: FINAL: Kärpät 3-2 Tappara (")
+        assert line.startswith(f"Beer: {BOLD}FINAL: Kärpät 3-2 Tappara{BOLD} (")
 
     def test_a_brewery_named_like_a_tracker_line(self):
         line = format_brewery({**brewery_info_reply()["response"]["brewery"], "brewery_name": "GOAL: Tappara 1-0"})
-        assert line.startswith("Brewery: GOAL: Tappara 1-0 (")
+        assert line.startswith(f"Brewery: {BOLD}GOAL: Tappara 1-0{BOLD} (")
 
 
 class TestTheLineFitsInOneIrcLine:
@@ -534,13 +536,32 @@ class TestTheLineFitsInOneIrcLine:
     def test_a_long_beer_name_is_cut_and_the_tail_kept(self):
         line = format_beer({**info_reply()["response"]["beer"], "beer_name": "Pastry Ä" * 80})
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
-        assert line.startswith("Beer: Pastry Ä")
-        assert line.endswith("... - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/3839 (via Untappd)")
+        assert line.startswith(f"Beer: {BOLD}Pastry Ä")
+        assert line.endswith(f"...{BOLD} - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/3839 (via Untappd)")
 
     def test_a_long_brewery_name_is_cut_and_the_tail_kept(self):
         line = format_brewery({**brewery_info_reply()["response"]["brewery"], "brewery_name": "Ö" * 300})
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
-        assert line.endswith("... - 3.76/5 from 453k check-ins - https://untappd.com/brewery/58973 (via Untappd)")
+        assert line.endswith(f"...{BOLD} - 3.76/5 from 453k check-ins - https://untappd.com/brewery/58973 (via Untappd)")
+
+    def test_a_cut_in_the_details_keeps_the_whole_name_in_bold(self):
+        line = format_beer({**info_reply()["response"]["beer"], "beer_style": "Ö" * 300})
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
+        assert line.startswith(f"Beer: {BOLD}KBS{BOLD} (ÖÖ")
+        assert line.endswith("... - 4.37/5 from 382k check-ins - https://untappd.com/b/founders-brewing-co-kbs/3839 (via Untappd)")
+
+    @pytest.mark.parametrize("line", [
+        format_beer({**info_reply()["response"]["beer"], "beer_name": "Ä" * 400}),
+        format_beer({**info_reply()["response"]["beer"], "beer_style": "Ä" * 400}),
+        format_brewery({**brewery_info_reply()["response"]["brewery"], "brewery_name": "Ö" * 400}),
+        format_trending(trending_reply(micro=[trending_item(1, "N" * 500)])["response"]),
+        format_trending(trending_reply(micro=[trending_item(1, "N", "B" * 500)])["response"]),
+        format_trending(trending_reply(micro=[trending_item(9 - i, "N" * 90) for i in range(3)])["response"]),
+    ])
+    def test_a_cut_never_leaves_bold_on_for_the_rest_of_the_line(self, line):
+        # Bold is a toggle: an odd count would leave everything after the last one in bold.
+        assert line.count(BOLD) % 2 == 0 and line.count(BOLD) >= 2
+        assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
 
     def test_a_long_slug_becomes_the_placeholder(self):
         line = format_beer({**info_reply()["response"]["beer"], "beer_slug": "a" * 101})
