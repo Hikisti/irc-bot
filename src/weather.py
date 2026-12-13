@@ -16,6 +16,8 @@ class WeatherCommand(BaseCommand):
     USAGE = ("Usage: !weather <city> or !weather <city>,<country> (e.g., !weather austin); "
              "!weather set <city> saves yours for a bare !weather, !weather unset forgets it")
     MAX_PLACE_CHARS = 100  # far longer than any place name; the value is stored and sent on as given
+    NOT_FOUND = "Error: the weather service found no place by that name."
+    NO_MATCHING_LOCATION = 1006  # the service's error code, sent with HTTP 400, for a place it does not know
 
     def __init__(self):
         load_dotenv()  # Load environment variables from .env
@@ -69,6 +71,8 @@ class WeatherCommand(BaseCommand):
             params = {"key": self.api_key, "q": query, "aqi": "no"}
 
             response = self.session.get(self.base_url, params=params, timeout=DEFAULT_TIMEOUT_SECONDS)
+            if self._is_unknown_place(response):
+                return self.NOT_FOUND, False
             response.raise_for_status()  # Raises error for HTTP 4xx and 5xx responses
             data = response.json()
 
@@ -95,3 +99,15 @@ class WeatherCommand(BaseCommand):
 
         except Exception as e:
             return format_request_error(e, "Weather API"), False
+
+    @classmethod
+    def _is_unknown_place(cls, response):
+        """Whether the service answered that it knows no place by the name asked for."""
+        if response.status_code != 400:
+            return False
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        error = body.get("error") if isinstance(body, dict) else None
+        return isinstance(error, dict) and error.get("code") == cls.NO_MATCHING_LOCATION

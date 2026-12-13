@@ -118,6 +118,36 @@ class TestWeatherCommand:
             result = weather_command.execute("nonexistent-city")
         assert "404" in result
 
+    def test_an_unknown_place_says_so_instead_of_the_http_status(self, weather_command):
+        # The service's answer for an unknown place, checked live 2026-12-13: HTTP 400 with code 1006.
+        resp = make_response(NO_MATCHING_LOCATION, status_code=400, reason="Bad Request")
+        with patch.object(weather_command.session, "get", return_value=resp):
+            assert weather_command.execute("xqzvbnm") == "Error: the weather service found no place by that name."
+
+    @pytest.mark.parametrize("body", [
+        {"error": {"code": 1003, "message": "Parameter q is missing."}},
+        {"error": "no matching location"},
+        ["not", "an", "object"],
+        {},
+    ])
+    def test_any_other_400_keeps_the_http_status(self, weather_command, body):
+        resp = make_response(body, status_code=400, reason="Bad Request")
+        with patch.object(weather_command.session, "get", return_value=resp):
+            assert weather_command.execute("x") == "Error: Weather API returned HTTP 400 Bad Request."
+
+    def test_a_400_without_json_keeps_the_http_status(self, weather_command):
+        resp = make_response({}, status_code=400, reason="Bad Request")
+        resp.json.side_effect = requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
+        with patch.object(weather_command.session, "get", return_value=resp):
+            assert weather_command.execute("x") == "Error: Weather API returned HTTP 400 Bad Request."
+
+    def test_the_not_found_code_on_another_status_keeps_the_http_status(self, weather_command):
+        resp = make_response(NO_MATCHING_LOCATION, status_code=500, reason="Internal Server Error")
+        with patch.object(weather_command.session, "get", return_value=resp):
+            assert weather_command.execute("x") == "Error: Weather API returned HTTP 500 Internal Server Error."
+
+
+NO_MATCHING_LOCATION = {"error": {"code": 1006, "message": "No matching location found."}}
 
 TAMPERE = {
     "location": {"name": "Tampere", "country": "Finland"},
@@ -176,10 +206,11 @@ class TestSavedCity:
 
     def test_a_place_the_service_does_not_find_is_not_saved(self, weather_command, w):
         user_settings.save("#c", "matti", user_settings.WEATHER, "Oulu")
-        with patch.object(weather_command.session, "get", return_value=make_response({}, status_code=400,
+        with patch.object(weather_command.session, "get", return_value=make_response(NO_MATCHING_LOCATION,
+                                                                                     status_code=400,
                                                                                      reason="Bad Request")):
             reply = w("set Tampree")
-        assert reply == "Error: Weather API returned HTTP 400 Bad Request. Nothing was saved."
+        assert reply == "Error: the weather service found no place by that name. Nothing was saved."
         assert user_settings.get("#c", "matti", user_settings.WEATHER) == "Oulu"
 
     def test_set_without_a_place_gives_its_usage(self, weather_command, w):
