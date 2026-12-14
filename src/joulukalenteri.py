@@ -2,8 +2,9 @@
 day from 1 to 24 December, and entries are open for 24 hours. The page is edited by hand and shows the current
 door: "Luukku N", a "Palkintona <prize>" line, an "Osallistu arvontaan" link to the draw, and a line saying when
 it opens ("Luukku N aukeaa 1.12. klo 10"). The time is read from that line, 10:00 Finnish time when the page
-says nothing for today. `!joulukalenteri` shows today's door, and JoulukalenteriPoster posts each new one by
-itself, in every channel that has the command, and puts it at the front of the topic where the bot has op."""
+says nothing for today. `!joulukalenteri` shows today's door, and JoulukalenteriPoster announces each new one by
+itself in every channel that has the command: at the front of the topic where the bot has op, as a message
+where it has not."""
 import datetime
 import json
 import os
@@ -39,6 +40,10 @@ FAST_READ_WINDOW = datetime.timedelta(hours=2)
 SLOW_READ = datetime.timedelta(minutes=15)  # the rest of the time
 # A door still missing from the page this long after its opening: its video, if out, is posted without it.
 VIDEO_ALONE_AFTER = datetime.timedelta(minutes=30)
+# A door on the page waits this long for its video, so both go out in one topic change or one line instead of
+# two: the video came 7 minutes after the door on 14 December, and the second line read as spam. The draw is
+# open for 24 hours, so the wait costs nothing.
+VIDEO_WAIT = datetime.timedelta(minutes=15)
 # QuakeNet's TOPICLEN; the server cuts a longer topic itself, but from the end, where the old topic is.
 TOPIC_MAX_BYTES = 250
 PRIZE_MAX_CHARS = 120
@@ -323,9 +328,12 @@ class JoulukalenteriCommand(BaseCommand):
 
 class JoulukalenteriPoster:
     """On 1-24 December, reads the page (as often as read_interval() says) until it shows today's door and its
-    opening time has come, then posts it in each of its channels and puts it in the topic of those where the bot
-    has op. The door's YouTube video goes in the same line when it is out; otherwise the feed is read on the same
-    schedule and the video is posted by itself when it comes. A door still missing VIDEO_ALONE_AFTER past its
+    opening time has come, then announces it in each of its channels: where the bot has op, only in the topic,
+    and elsewhere only as a message, because both at once read as spam. The door's YouTube video goes in the same
+    topic or line when it is out, and the door waits up to VIDEO_WAIT from when it is first seen on the page for
+    it; past that the feed is read on the same schedule and the video, when it comes, is
+    added to the topic where the bot has op and the topic still starts with the door, and is otherwise posted by
+    itself. A door still missing VIDEO_ALONE_AFTER past its
     opening does not hold up its video, which is then posted first. Once a day per channel; a channel whose topic
     already starts with today's door (a restart after the post) is skipped, video included, since whether it was
     posted cannot be told and posting it twice is the worse mistake. What was posted is kept in `state_file`
@@ -334,6 +342,7 @@ class JoulukalenteriPoster:
     door was posted, the door goes in the topic then, unless it is there already. An edit that takes it out
     later is left alone, so the bot never fights over the topic."""
     CHECK_SECONDS = 60
+    VIDEO_WAIT = VIDEO_WAIT
 
     def __init__(self, irc_bot, command, channels, clock=None, state_file=None):
         self.irc_bot = irc_bot
@@ -346,6 +355,7 @@ class JoulukalenteriPoster:
         self._opening = None  # today's opening time as last read, so a changed one is logged once
         self._door = None  # the door this poster last posted, for the topic when op comes later
         self._video = None  # (door number, video link) last found, for the topic
+        self._door_seen = None  # (door number, when it was first seen on the page), for VIDEO_WAIT
         self._was_op = {}  # channel -> whether the bot had op at the last check
         self.state_file = state_file
         self._load()
@@ -476,6 +486,13 @@ class JoulukalenteriPoster:
                 self._post_video(now, number, needs_video, door_missing=True)
             return
         video = self.command.video_for(number, now) if needs_video else None
+        if self._door_seen is None or self._door_seen[0] != number:
+            self._door_seen = (number, now)
+        if needs_video and video is None and now < self._door_seen[1] + self.VIDEO_WAIT:
+            if self._door_seen[1] == now:
+                print(f"Joulukalenteri: luukku {number} is on the page, waiting up to "
+                      f"{int(self.VIDEO_WAIT.total_seconds() // 60)} min for its video")
+            return
         self._door = door
         if video:
             self._video = (number, video)
@@ -485,13 +502,14 @@ class JoulukalenteriPoster:
             with_video = video if channel in needs_video else None
             if with_video:
                 self._video_posted[channel] = number
-            print(f"Joulukalenteri: {channel}: posting luukku {number}{' with its video' if with_video else ''}")
             self._save()  # before the send: a crash between the two loses a line rather than doubling it
-            self.irc_bot.send_message(channel, door_message(door, with_video))
             if state.is_op(channel):
+                print(f"Joulukalenteri: {channel}: putting luukku {number} in the topic, no message")
                 self.irc_bot.set_topic(channel, new_topic(state.topic(channel), door, topic_video))
             else:
-                print(f"Joulukalenteri: {channel}: no op, topic left as it is")
+                print(f"Joulukalenteri: {channel}: no op, posting luukku {number}"
+                      f"{' with its video' if with_video else ''}")
+                self.irc_bot.send_message(channel, door_message(door, with_video))
 
     def _post_video(self, now, number, channels, door_missing=False):
         video = self.command.video_for(number, now)
@@ -502,13 +520,14 @@ class JoulukalenteriPoster:
         for channel in channels:
             self._video_posted[channel] = number
             self._save()
+            topic = state.topic(channel)
+            door = self._door
+            # The door in the topic gets its video there instead of a message, where the topic still starts with it.
+            if (not door_missing and door is not None and door.number == number and state.is_op(channel)
+                    and topic_needs_video(topic, number, video)):
+                print(f"Joulukalenteri: {channel}: adding luukku {number}'s video to the topic, no message")
+                self.irc_bot.set_topic(channel, new_topic(topic, door, video))
+                continue
             ahead = " ahead of its door" if door_missing else ""
             print(f"Joulukalenteri: {channel}: posting luukku {number}'s video{ahead}")
             self.irc_bot.send_message(channel, video_message(number, video, door_missing))
-            # The door already in the topic gets its video, where the topic still starts with it.
-            topic = state.topic(channel)
-            door = self._door
-            if (not door_missing and door is not None and door.number == number and state.is_op(channel)
-                    and topic_needs_video(topic, number, video)):
-                print(f"Joulukalenteri: {channel}: adding luukku {number}'s video to the topic")
-                self.irc_bot.set_topic(channel, new_topic(topic, door, video))

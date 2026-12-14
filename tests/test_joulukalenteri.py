@@ -441,6 +441,7 @@ def setup():
     command = fetching(JoulukalenteriCommand())
     clock = Clock(helsinki(1, 9, 59))
     poster = JoulukalenteriPoster(bot, command, ["#op", "#plain"], clock=clock)
+    poster.VIDEO_WAIT = datetime.timedelta(0)  # TestVideoWait has the wait; the rest test everything else
     return bot, command, clock, poster
 
 
@@ -465,12 +466,11 @@ class TestPoster:
             poster.tick()
         assert command.session.get.call_count == 3  # 6:00, 6:15, 6:30
 
-    def test_posts_everywhere_and_sets_the_topic_only_with_op(self, setup):
+    def test_the_topic_with_op_and_a_message_without_never_both(self, setup):
         bot, command, clock, poster = setup
         clock.now = helsinki(1, 10)
         poster.tick()
         assert bot.sent == [
-            ("PRIVMSG", "#op", door_message(DOOR_1)),
             ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1)),
             ("PRIVMSG", "#plain", door_message(DOOR_1)),
         ]
@@ -481,7 +481,7 @@ class TestPoster:
         poster.tick()
         clock.now = helsinki(1, 10, 1)
         poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
         assert command.site.reads(API_URL) == 1
 
     def test_waits_for_the_page_to_show_todays_door(self, setup):
@@ -492,7 +492,7 @@ class TestPoster:
         command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
         clock.now = helsinki(2, 10, 4)
         poster.tick()
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
 
     def test_a_later_time_on_the_page_is_waited_for(self, setup, capsys):
         bot, command, clock, poster = setup
@@ -505,7 +505,7 @@ class TestPoster:
         assert bot.sent == []
         clock.now = helsinki(2, 12)
         poster.tick()
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(door_2))
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(door_2))
         assert capsys.readouterr().out.count("Joulukalenteri: luukku 2 opens at 12:00") == 1
 
     def test_a_door_that_goes_up_late_is_still_posted(self, setup):
@@ -516,7 +516,7 @@ class TestPoster:
         command.site.html = page((2, None, "https://gleam.io/b/luukku-2"))
         clock.now = helsinki(2, 15)
         poster.tick()
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(Door(2, None, "https://gleam.io/b/luukku-2")))
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(Door(2, None, "https://gleam.io/b/luukku-2")))
 
     def test_from_the_opening_the_page_is_read_every_minute(self, setup):
         bot, command, clock, poster = setup
@@ -565,7 +565,7 @@ class TestPoster:
         command.site.error = None
         clock.now = helsinki(1, 10, 1)
         poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
 
     def test_an_unexpected_error_does_not_end_the_poster(self, setup, capsys):
         bot, command, clock, poster = setup
@@ -700,30 +700,28 @@ class TestPosterVideo:
         clock.now = helsinki(1, 10)
         poster.tick()
         assert bot.sent == [
-            ("PRIVMSG", "#op", door_message(DOOR_1, VIDEO_1)),
             ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
             ("PRIVMSG", "#plain", door_message(DOOR_1, VIDEO_1)),
         ]
         for minute in range(1, 30):
             clock.now = helsinki(1, 10, minute)
             poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
         assert command.site.reads(FEED_URL) == 1
 
-    def test_a_later_video_is_posted_by_itself_once(self, setup):
+    def test_a_later_video_goes_in_the_topic_with_op_and_by_itself_without_once(self, setup):
         bot, command, clock, poster = setup
         clock.now = helsinki(1, 10)
         poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
         clock.now = helsinki(1, 10, 1)
         poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
         command.site.feed = DOOR_1_FEED
         for minute in range(2, 10):
             clock.now = helsinki(1, 10, minute)
             poster.tick()
-        assert bot.sent[3:] == [
-            ("PRIVMSG", "#op", video_message(1, VIDEO_1)),
+        assert bot.sent[2:] == [
             ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
             ("PRIVMSG", "#plain", video_message(1, VIDEO_1)),
         ]
@@ -749,7 +747,7 @@ class TestPosterVideo:
         command.site.feed = DOOR_1_FEED
         clock.now = helsinki(1, 20)
         poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
 
     def test_a_video_before_its_door_waits_for_the_door_for_half_an_hour(self, setup):
         bot, command, clock, poster = setup
@@ -764,7 +762,10 @@ class TestPosterVideo:
         clock.now = helsinki(2, 10, 29)
         poster.tick()
         door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(door_2, "https://youtu.be/abcdefghijk"))
+        assert bot.sent == [
+            ("TOPIC", "#op", new_topic("Tervetuloa", door_2, "https://youtu.be/abcdefghijk")),
+            ("PRIVMSG", "#plain", door_message(door_2, "https://youtu.be/abcdefghijk")),
+        ]
 
     def test_a_door_late_by_half_an_hour_does_not_hold_up_its_video(self, setup):
         bot, command, clock, poster = setup
@@ -788,7 +789,6 @@ class TestPosterVideo:
             clock.now = helsinki(2, 10, minute)
             poster.tick()
         assert bot.sent[2:] == [
-            ("PRIVMSG", "#op", door_message(door_2)),
             ("TOPIC", "#op", new_topic("Tervetuloa", door_2, video_2)),
             ("PRIVMSG", "#plain", door_message(door_2)),
         ]
@@ -818,7 +818,7 @@ class TestPosterVideo:
         command.site.feed = "<html>Error 500</html>"
         clock.now = helsinki(1, 10)
         poster.tick()
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(DOOR_1))
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(DOOR_1))
 
     def test_after_a_restart_with_the_door_in_the_topic_no_video_is_posted(self, setup):
         bot, command, clock, poster = setup
@@ -839,7 +839,7 @@ class TestPosterVideo:
         command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
         clock.now = helsinki(2, 10)
         poster.tick()
-        assert bot.sent[3] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
+        assert bot.sent[3] == ("PRIVMSG", "#plain", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
 
 
 def give_op(bot, channel, op=True):
@@ -848,6 +848,104 @@ def give_op(bot, channel, op=True):
 
 def set_topic_by_someone(bot, channel, topic):
     bot.channel_state.observe(f":someone!u@h TOPIC {channel} :{topic}", "Bot")
+
+
+class TestVideoWait:
+    """The door waits up to VIDEO_WAIT from when it is first seen on the page for its video, so both go out in one
+    topic change or one line."""
+    @pytest.fixture
+    def waiting(self, setup):
+        bot, command, clock, poster = setup
+        poster.VIDEO_WAIT = JoulukalenteriPoster.VIDEO_WAIT
+        return bot, command, clock, poster
+
+    def test_the_wait_is_fifteen_minutes(self):
+        assert JoulukalenteriPoster.VIDEO_WAIT == datetime.timedelta(minutes=15)
+
+    def test_a_video_within_the_wait_goes_out_with_the_door_once(self, waiting, capsys):
+        bot, command, clock, poster = waiting
+        for minute in range(0, 7):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert bot.sent == []
+        assert capsys.readouterr().out.count("waiting up to 15 min for its video") == 1
+        command.site.feed = DOOR_1_FEED
+        for minute in range(7, 40):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert bot.sent == [
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
+            ("PRIVMSG", "#plain", door_message(DOOR_1, VIDEO_1)),
+        ]
+
+    def test_without_a_video_the_door_goes_out_alone_after_the_wait(self, waiting):
+        bot, command, clock, poster = waiting
+        for minute in range(0, 15):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert bot.sent == []
+        clock.now = helsinki(1, 10, 15)
+        poster.tick()
+        assert bot.sent == [
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1)),
+            ("PRIVMSG", "#plain", door_message(DOOR_1)),
+        ]
+        command.site.feed = DOOR_1_FEED
+        clock.now = helsinki(1, 10, 16)
+        poster.tick()
+        assert bot.sent[2:] == [
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
+            ("PRIVMSG", "#plain", video_message(1, VIDEO_1)),
+        ]
+
+    def test_the_wait_counts_from_a_late_door_not_from_the_opening(self, waiting):
+        bot, command, clock, poster = waiting
+        command.site.html = page()
+        clock.now = helsinki(2, 10)
+        poster.tick()
+        door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
+        command.site.html = page((2, "Palkintona Hiiri", door_2.link))
+        for minute in range(20, 35):
+            clock.now = helsinki(2, 10, minute)
+            poster.tick()
+        assert bot.sent == []
+        clock.now = helsinki(2, 10, 35)
+        poster.tick()
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(door_2))
+
+    def test_a_feed_that_cannot_be_read_holds_the_door_no_longer_than_the_wait(self, waiting):
+        bot, command, clock, poster = waiting
+        command.site.feed = "<html>Error 500</html>"
+        for minute in range(0, 16):
+            clock.now = helsinki(1, 10, minute)
+            poster.tick()
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(DOOR_1))
+
+    def test_a_video_posted_ahead_of_a_late_door_does_not_hold_the_door(self, waiting):
+        bot, command, clock, poster = waiting
+        command.site.html = page()
+        command.site.feed = video_feed(("io-tech joulukalenteri - LUUKKU 2", "abcdefghijk", "2026-12-02T08:00:00+00:00"))
+        for minute in range(0, 31):
+            clock.now = helsinki(2, 10, minute)
+            poster.tick()
+        assert len(bot.sent) == 2  # the video by itself, ahead of its door
+        door_2 = Door(2, "Hiiri", "https://gleam.io/b/luukku-2")
+        command.site.html = page((2, "Palkintona Hiiri", door_2.link))
+        clock.now = helsinki(2, 10, 31)
+        poster.tick()
+        assert bot.sent[3] == ("PRIVMSG", "#plain", door_message(door_2))
+
+    def test_the_next_day_waits_again(self, waiting):
+        bot, command, clock, poster = waiting
+        clock.now = helsinki(1, 10)
+        poster.tick()
+        clock.now = helsinki(1, 10, 15)
+        poster.tick()
+        assert len(bot.sent) == 2
+        command.site.html = page((2, "Palkintona Hiiri", "https://gleam.io/b/luukku-2"))
+        clock.now = helsinki(2, 10)
+        poster.tick()
+        assert len(bot.sent) == 2
 
 
 class TestTopicOnOp:
@@ -982,6 +1080,7 @@ class TestPosterTopicVideo:
         clock.now = helsinki(1, 10, 5)
         poster.tick()
         assert [t for k, c, t in bot.sent if k == "TOPIC"] == [new_topic("Tervetuloa", DOOR_1)]
+        assert ("PRIVMSG", "#op", video_message(1, VIDEO_1)) in bot.sent  # not lost: a message instead
 
     def test_a_later_video_is_not_put_in_without_op(self, setup):
         bot, command, clock, poster = setup
@@ -1067,7 +1166,9 @@ def restartable(tmp_path):
         if joined:
             bot.join("#op", op=op, topic=topics["#op"])  # the topic stays on the server across the restart
             bot.join("#plain", topic=topics["#plain"])
-        return bot, JoulukalenteriPoster(bot, command, ["#op", "#plain"], clock=clock, state_file=state_file)
+        poster = JoulukalenteriPoster(bot, command, ["#op", "#plain"], clock=clock, state_file=state_file)
+        poster.VIDEO_WAIT = datetime.timedelta(0)
+        return bot, poster
     return command, clock, start, state_file
 
 
@@ -1077,7 +1178,7 @@ class TestRestart:
         command.site.feed = DOOR_1_FEED
         bot, poster = start()
         poster.tick()
-        assert len(bot.sent) == 3
+        assert len(bot.sent) == 2
         bot, poster = start()  # #plain has no door in its topic (no op): only the record knows
         for minute in range(1, 120, 7):
             clock.now = helsinki(1, 10, 0) + datetime.timedelta(minutes=minute)
@@ -1094,8 +1195,8 @@ class TestRestart:
         for minute in range(1, 10):
             clock.now = helsinki(1, 10, minute)
             poster.tick()
-        assert [m for m in bot.sent if m[0] == "PRIVMSG"] == [
-            ("PRIVMSG", "#op", video_message(1, VIDEO_1)),
+        assert bot.sent == [
+            ("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1, VIDEO_1)),
             ("PRIVMSG", "#plain", video_message(1, VIDEO_1)),
         ]
 
@@ -1135,7 +1236,7 @@ class TestRestart:
         clock.now = helsinki(2, 10)
         bot, poster = start()
         poster.tick()
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
+        assert bot.sent[1] == ("PRIVMSG", "#plain", door_message(Door(2, "Hiiri", "https://gleam.io/b/luukku-2")))
 
     def test_before_the_join_nothing_is_decided_or_read(self, restartable):
         command, clock, start, state_file = restartable
@@ -1147,7 +1248,7 @@ class TestRestart:
         bot.join("#plain", topic="Ei oppeja")
         clock.now = helsinki(1, 10, 1)
         poster.tick()
-        assert len([m for m in bot.sent if m[0] == "PRIVMSG"]) == 2
+        assert bot.sent == [("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1)), ("PRIVMSG", "#plain", door_message(DOOR_1))]
 
     def test_an_unreadable_record_is_logged_and_the_day_starts_over(self, restartable, capsys):
         command, clock, start, state_file = restartable
@@ -1155,7 +1256,7 @@ class TestRestart:
             f.write("{not json")
         bot, poster = start()
         poster.tick()
-        assert len([m for m in bot.sent if m[0] == "PRIVMSG"]) == 2
+        assert bot.sent == [("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1)), ("PRIVMSG", "#plain", door_message(DOOR_1))]
         assert "could not read state.json" in capsys.readouterr().out
         with open(state_file) as f:
             assert json.load(f)["posted"] == {"#op": 1, "#plain": 1}
@@ -1166,8 +1267,9 @@ class TestRestart:
         command = fetching(JoulukalenteriCommand())
         poster = JoulukalenteriPoster(bot, command, ["#op"], clock=Clock(helsinki(1, 10)),
                                       state_file=str(tmp_path / "missing" / "state.json"))
+        poster.VIDEO_WAIT = datetime.timedelta(0)
         poster.tick()
-        assert bot.sent[0] == ("PRIVMSG", "#op", door_message(DOOR_1))
+        assert bot.sent == [("TOPIC", "#op", new_topic("Tervetuloa", DOOR_1))]
         assert "could not write state.json" in capsys.readouterr().out
 
     def test_no_temporary_file_is_left_behind(self, restartable, tmp_path):

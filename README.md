@@ -358,10 +358,11 @@ line when it is for today's door and date, and is 10:00 Finnish time otherwise. 
 command says when today's door opens, and gives yesterday's door with its link, since that draw is open until
 then; on other days it says there is none. The reply is the page's own text and its "Osallistu arvontaan"
 link, e.g. `io-techin joulukalenteri, luukku 1: Samsung 27″ Odyssey OLED G6 G60SD QHD 360Hz Pelinäyttö |
-Osallistu arvontaan (aikaa 24 h): https://gleam.io/...`. The bot also posts each new door by itself in
-every channel that has the command, once the door is on the page and its opening time has come. It reads
+Osallistu arvontaan (aikaa 24 h): https://gleam.io/...`. The bot also announces each new door by itself
+in every channel that has the command, once the door is on the page and its opening time has come: where
+it has op, only in the topic, and elsewhere only as that message, never both. It reads
 the page every 15 minutes from 06:00 to 20:00, and every minute for two hours from the opening (the page
-is edited by hand, so the door can go up late). Where the bot has op, it also puts the door at the front of
+is edited by hand, so the door can go up late). Where the bot has op, it puts the door at the front of
 the topic (`Luukku 1: <prize> <link> Video: <video link> | <the rest of the topic>`), replacing the previous day's door and
 keeping the rest. If it gets op only later that day, it adds the door then, unless the topic has it already;
 an edit that takes the door out afterwards is left alone (rejoining after a restart counts as getting op).
@@ -373,14 +374,15 @@ channel whose topic already starts with today's door is still not posted to agai
 
 Each door also gets a video on io-tech's YouTube channel (`io-tech joulukalenteri - LUUKKU N`), found in
 the channel's public RSS feed. When it is out, the command and the door post end with
-`| Video: https://youtu.be/...`; the command does the same for yesterday's door before the opening. If the
-video is not out when the door is posted, the bot keeps reading the feed on the same schedule as the page,
-until 20:00, and posts `io-techin joulukalenteri, luukku N video: <link>` by itself when it comes. A door
-still missing from the page 30 minutes after its opening does not hold up its video: the video is posted
+`| Video: https://youtu.be/...`; the command does the same for yesterday's door before the opening. A door
+found on the page waits up to 15 minutes for its video, so the two go out in one topic change or one line
+(the draw is open for 24 hours). If the video is still not out after that, the door goes out without it,
+and the bot keeps reading the feed on the same schedule as the page, until 20:00. When the video comes, it
+is added to the topic where the bot has op and the topic still starts with today's door, and is otherwise
+posted by itself as `io-techin joulukalenteri, luukku N video: <link>`. A door still missing from the page 30 minutes after its opening does not hold up its video: the video is posted
 first, saying the door is not on the page yet, and the door follows without it when it goes up; the
-command's "not on the page yet" reply also gives the video. A video that comes after the door is also added to
-the topic, where the bot has op and the topic still starts with today's door; a door too long for the topic
-with its video goes in without it. A feed that cannot be read just leaves the video out.
+command's "not on the page yet" reply also gives the video. A door too long for the topic with its video
+goes in without it. A feed that cannot be read just leaves the video out.
 
 The bot also watches every message for `http(s)://` links and replies with the page title,
 unless the domain is blacklisted (see `BLACKLISTED_DOMAINS` in `src/url_fetcher.py`). The fetch only goes
