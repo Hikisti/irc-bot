@@ -34,20 +34,28 @@ def edge_of(via):
         return "?"
 
 
+def went_back(prev, cur, key):
+    """Whether `key` went down between two polls. Only numbers are compared: a missing value or one of
+    another type (the feed is unofficial) must not raise and cost the whole poll."""
+    a, b = prev[key], cur[key]
+    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b))
+    return numbers and b < a
+
+
 def judge(prev, cur):
     """Backwards flags between two polls of one game, as a list of strings. Pure."""
     flags = []
     if prev is None:
         return flags
-    if cur["gameTime"] is not None and prev["gameTime"] is not None and cur["gameTime"] < prev["gameTime"]:
+    if went_back(prev, cur, "gameTime"):
         flags.append(f'CLOCK-BACK {prev["gameTime"] - cur["gameTime"]}s')
-    if cur["home"] < prev["home"] or cur["away"] < prev["away"]:
+    if went_back(prev, cur, "home") or went_back(prev, cur, "away"):
         flags.append(f'SCORE-BACK {prev["home"]}-{prev["away"]}->{cur["home"]}-{cur["away"]}')
     if cur["events_home"] < prev["events_home"] or cur["events_away"] < prev["events_away"]:
         flags.append(f'EVENTS-BACK {prev["events_home"]}-{prev["events_away"]}->{cur["events_home"]}-{cur["events_away"]}')
     if prev["ended"] and not cur["ended"]:
         flags.append("ENDED-FLAP")
-    if cur["period"] is not None and prev["period"] is not None and cur["period"] < prev["period"]:
+    if went_back(prev, cur, "period"):
         flags.append(f'PERIOD-BACK {prev["period"]}->{cur["period"]}')
     return flags
 

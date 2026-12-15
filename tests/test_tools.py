@@ -434,6 +434,13 @@ class TestLiigaJudge:
     def test_a_missing_clock_is_not_a_backwards_step(self):
         assert liiga_sampler.judge(self.BASE, dict(self.BASE, gameTime=None)) == []
 
+    def test_a_value_of_another_type_is_not_compared(self):
+        # A feed that starts sending a number as a string must not raise and cost the whole poll.
+        as_strings = dict(self.BASE, gameTime="1230", period="1", home="1")
+        assert liiga_sampler.judge(self.BASE, as_strings) == []
+        assert liiga_sampler.judge(as_strings, self.BASE) == []
+        assert liiga_sampler.judge(as_strings, dict(as_strings, gameTime="1100")) == []
+
     def _game(self, home=(), away=()):
         def event(event_id, period, game_time, scorer, name=True):
             e = {"eventId": event_id, "period": period, "gameTime": game_time}
