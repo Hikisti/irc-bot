@@ -39,6 +39,16 @@ USAGE = ("Usage: !checkins add <untappd-name> to have your check-ins announced h
          "or !checkins to list who is followed (e.g., !checkins add olutmies)")
 
 
+# QuakeNet folds nicks the RFC 1459 way (its welcome says CASEMAPPING=rfc1459): besides A-Z, the characters
+# [ ] \ ~ are the capitals of { } | ^, so "Matti[" and "matti{" are one nick there and must be one here.
+_RFC1459_LOWER = str.maketrans("[]\\~", "{}|^")
+
+
+def nick_key(nick):
+    """`nick` folded the way the IRC server compares nicks."""
+    return nick.lower().translate(_RFC1459_LOWER)
+
+
 def _journal(action, e):
     print(f"Check-ins: failed to {action}: {type(e).__name__}: {e}")
 
@@ -65,7 +75,7 @@ def add_follow(channel, nick, name, uid, now=None):
             conn.execute(
                 "INSERT OR REPLACE INTO checkin_follows (channel, nick_key, nick, untappd_name, untappd_uid, at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (channel.lower(), nick.lower(), nick, name, uid, at),
+                (channel.lower(), nick_key(nick), nick, name, uid, at),
             )
         return True
     except (sqlite3.Error, OSError) as e:
@@ -79,7 +89,7 @@ def remove_follow(channel, nick):
     try:
         with database.connect() as conn:
             deleted = conn.execute("DELETE FROM checkin_follows WHERE channel = ? AND nick_key = ?",
-                                   (channel.lower(), nick.lower())).rowcount
+                                   (channel.lower(), nick_key(nick))).rowcount
         return deleted > 0
     except (sqlite3.Error, OSError) as e:
         _journal("delete a signup", e)
@@ -96,14 +106,14 @@ def signup_refusal(rows, channel, nick, name):
     """Why `nick` can't sign up as `name` in `channel` given the stored `rows`, or None if they can. A nick
     that is already signed up there may change its name; the cap counts distinct Untappd names, since one
     name followed in two channels is polled once."""
-    channel, nick_key, name_key = channel.lower(), nick.lower(), name.casefold()
+    channel, own_key, name_key = channel.lower(), nick_key(nick), name.casefold()
     for row_channel, row_nick, row_name, *_ in rows:
         if row_channel == channel and row_name.casefold() == name_key:
-            if row_nick.lower() == nick_key:
+            if nick_key(row_nick) == own_key:
                 return f"{name}'s check-ins are already announced here."
             return f"{name} is already followed here, as {row_nick}."
     names = {row[2].casefold() for row in rows}
-    names -= {row[2].casefold() for row in rows if row[0] == channel and row[1].lower() == nick_key}
+    names -= {row[2].casefold() for row in rows if row[0] == channel and nick_key(row[1]) == own_key}
     if name_key not in names and len(names) >= MAX_FOLLOWED:
         return f"Already following {MAX_FOLLOWED} people, the most the hourly call limit allows."
     return None
@@ -204,10 +214,10 @@ class CheckinsCommand(UntappdClient):
     def __init__(self, clock=time.monotonic):
         super().__init__()
         self.clock = clock
-        # (channel, nick) in lower case -> (name, code, created). In memory only: a restart just means asking
+        # (channel, nick_key) -> (name, code, created). In memory only: a restart just means asking
         # for a new code.
         self._pending = {}
-        # (channel, nick) in lower case -> when its profile was last checked, whichever name it asked for, so
+        # (channel, nick_key) -> when its profile was last checked, whichever name it asked for, so
         # switching names can't make a check every message.
         self._last_check = {}
 
@@ -231,7 +241,7 @@ class CheckinsCommand(UntappdClient):
         return f"Check-ins announced here: {', '.join(here)}. {ATTRIBUTION}"
 
     def _remove(self, channel, nick):
-        self._pending.pop((channel.lower(), nick.lower()), None)
+        self._pending.pop((channel.lower(), nick_key(nick)), None)
         removed = remove_follow(channel, nick)
         if removed is None:
             return "Error: could not remove the signup, try again later."
@@ -249,7 +259,7 @@ class CheckinsCommand(UntappdClient):
         if refusal:
             return refusal
 
-        key = (channel.lower(), nick.lower())
+        key = (channel.lower(), nick_key(nick))
         now = self.clock()
         pending = self._pending.get(key)
         if pending and (pending[0].casefold() != name.casefold() or now - pending[2] >= CODE_SECONDS):
@@ -278,7 +288,7 @@ class CheckinsCommand(UntappdClient):
             return said
         if not add_follow(channel, nick, said, uid):
             return "Error: could not save the signup, try again later."
-        self._pending.pop((channel.lower(), nick.lower()), None)
+        self._pending.pop((channel.lower(), nick_key(nick)), None)
         print("Check-ins: a signup was confirmed")
         return (f"{nick}: {said}'s new check-ins will be announced here from the next round, within "
                 f"{POLL_SECONDS // 60} minutes. The code can come out of About You now.")

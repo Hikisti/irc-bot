@@ -46,7 +46,7 @@ SCHEMA = (
     )""",
     """CREATE TABLE IF NOT EXISTS checkin_follows (
         channel TEXT NOT NULL,       -- lower case
-        nick_key TEXT NOT NULL,      -- the nick in lower case
+        nick_key TEXT NOT NULL,      -- the nick as the IRC server compares it (checkins.nick_key)
         nick TEXT NOT NULL,          -- the nick as written, which the check-in lines show
         untappd_name TEXT NOT NULL,  -- as Untappd writes it, proved by a code in its bio
         untappd_uid INTEGER NOT NULL,  -- the account that gave the proof; a name can change hands, the uid can't

@@ -629,3 +629,31 @@ class TestOwnerCommand:
         self.run("remove", "#chan", "Matti")
         p.tick()
         assert len(p.client._get.calls) == 1 and p._last_seen == {}
+
+
+class TestNicksFoldLikeTheServer:
+    """QuakeNet's CASEMAPPING=rfc1459: [ ] \\ ~ are the capitals of { } | ^."""
+
+    def test_the_fold(self):
+        assert checkins.nick_key("Matti[]\\~") == checkins.nick_key("matti{}|^") == "matti{}|^"
+
+    def test_remove_finds_the_signup_under_the_other_spelling(self, command):
+        checkins.add_follow("#chan", "Matti[a]", "olutmies", OLUTMIES)
+        assert "no longer announced" in command.execute("remove", channel="#chan", nick="matti{A}")
+        assert checkins.follows() == []
+
+    def test_the_owner_command_too(self):
+        checkins.add_follow("#chan", "pekka^", "olutmies", OLUTMIES)
+        assert checkins.owner_command(["remove", "#chan", "PEKKA~"], out=lambda line: None) == 0
+
+    def test_a_second_signup_under_the_other_spelling_replaces_the_first(self):
+        checkins.add_follow("#chan", "Matti|", "olutmies", OLUTMIES)
+        checkins.add_follow("#chan", "matti\\", "viinimies", VIINIMIES)
+        assert checkins.follows() == [("#chan", "matti\\", "viinimies", VIINIMIES)]
+
+    def test_the_same_name_check_and_the_pending_code(self, command):
+        checkins.add_follow("#chan", "Matti[", "olutmies", OLUTMIES)
+        assert "already announced here" in command.execute("add olutmies", channel="#chan", nick="matti{")
+        code = code_of(command.execute("add viinimies", channel="#chan", nick="Pekka["))
+        command._get = FakeGet(user_reply(code, user_name="viinimies", uid=VIINIMIES))
+        assert "will be announced" in command.execute("add viinimies", channel="#chan", nick="pekka{")
