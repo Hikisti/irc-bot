@@ -240,7 +240,7 @@ Untappd link, e.g. `Brewery: Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.
 https://untappd.com/brewery/58973 (via Untappd)`. It also takes two calls and is kept for 10 minutes.
 
 `!checkins` (channel-only) announces the channel's own Untappd check-ins as they are made, for the people
-who sign up for it, e.g. `Check-in: matti - KBS (Stout - Imperial / Double, 12%, Founders Brewing
+who sign up for it, e.g. `Check-in: matti (olutmies) - KBS (Stout - Imperial / Double, 12%, Founders Brewing
 Co.) - rated 4.25/5 - https://untappd.com/user/olutmies/checkin/1234567890 (via Untappd)`. `!checkins add
 <untappd-name>` replies with a one-time code to put in About You in that Untappd profile's settings; the
 same command again within 30 minutes reads the profile, and if the code is there, the signup is stored (it

@@ -169,7 +169,8 @@ def new_checkins(items, last_seen):
 def format_checkin(item, nick, user_name):
     """The channel line for one check-in of `user_name`, signed up as `nick`, read like format_beer(): an
     odd field is left out, never an error. None when there is no beer name. The venue and the comment are
-    never read."""
+    never read. The Untappd name goes next to the nick because nicks are not owned: a line under a nick
+    someone else usually uses still says whose check-in it is (security audit, 2026-12-17)."""
     beer = item.get("beer")
     name = _text(beer.get("beer_name")) if isinstance(beer, dict) else None
     if not name:
@@ -180,7 +181,7 @@ def format_checkin(item, nick, user_name):
     rating = item.get("rating_score")
     rated = f" - rated {rating:g}/5" if _is_rating(rating) and rating <= 5 else ""
     link = f"https://untappd.com/user/{user_name}/checkin/{item['checkin_id']}"
-    return _line(f"Check-in: {nick} - ", name, details, f"{rated} - {link} {ATTRIBUTION}")
+    return _line(f"Check-in: {nick} ({user_name}) - ", name, details, f"{rated} - {link} {ATTRIBUTION}")
 
 
 def round_fits(available, calls):

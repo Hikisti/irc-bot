@@ -157,7 +157,7 @@ class TestNewCheckins:
 class TestFormatCheckin:
     def test_the_line(self):
         assert format_checkin(checkin(1234567890), "matti", "olutmies") == (
-            f"Check-in: matti - {BOLD}KBS{BOLD} (Stout - Imperial / Double, 12%, Founders Brewing Co.) - rated 4.25/5 - "
+            f"Check-in: matti (olutmies) - {BOLD}KBS{BOLD} (Stout - Imperial / Double, 12%, Founders Brewing Co.) - rated 4.25/5 - "
             "https://untappd.com/user/olutmies/checkin/1234567890 (via Untappd)")
 
     def test_never_the_venue_or_the_comment(self):
@@ -178,10 +178,10 @@ class TestFormatCheckin:
     def test_a_long_name_is_cut_never_the_tail(self):
         line = format_checkin(checkin(1, name="Ä" * 400), "matti", "olutmies")
         assert len(line.encode("utf-8")) <= MAX_LINE_BYTES
-        assert line.startswith("Check-in: matti - ") and line.endswith("/checkin/1 (via Untappd)")
+        assert line.startswith("Check-in: matti (olutmies) - ") and line.endswith("/checkin/1 (via Untappd)")
 
     def test_a_name_that_looks_like_a_tracker_line_comes_after_the_label(self):
-        assert format_checkin(checkin(1, name="FINAL: X 3-2 Y"), "matti", "olutmies").startswith("Check-in: matti - ")
+        assert format_checkin(checkin(1, name="FINAL: X 3-2 Y"), "matti", "olutmies").startswith("Check-in: matti (olutmies) - ")
 
 
 class TestRoundFits:
@@ -349,8 +349,8 @@ class TestPoster:
         assert p.client._get.calls[1] == ("/user/checkins/olutmies", {"limit": 10, "min_id": 100})
         lines = sent(bot)
         assert [channel for channel, _ in lines] == ["#chan", "#Other", "#chan", "#Other"]
-        assert lines[0][1].startswith("Check-in: Matti - ") and lines[0][1].endswith("/checkin/101 (via Untappd)")
-        assert lines[1][1].startswith("Check-in: Pekka - ")
+        assert lines[0][1].startswith("Check-in: Matti (olutmies) - ") and lines[0][1].endswith("/checkin/101 (via Untappd)")
+        assert lines[1][1].startswith("Check-in: Pekka (olutmies) - ")
         assert lines[2][1].endswith("/checkin/102 (via Untappd)")
         p.tick()
         assert p.client._get.calls[2] == ("/user/checkins/olutmies", {"limit": 10, "min_id": 102})
