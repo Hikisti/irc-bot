@@ -329,8 +329,8 @@ class TestHelp:
 
 class TestUsageConvention:
     # Commands whose argument is optional, so a bare call has a real answer: !jäähyt without a nick gives the
-    # channel's standings, !darts without one gives today's matches.
-    ANSWERS_BARE = {"JaahytCommand", "DartsCommand"}
+    # channel's standings, !darts without one gives today's matches, !checkins without one who is followed.
+    ANSWERS_BARE = {"JaahytCommand", "DartsCommand", "CheckinsCommand"}
 
     def test_argument_taking_commands_reply_with_usage_when_called_bare(self, handler):
         # The guard behind CLAUDE.md's "Adding a command" step 3: a new

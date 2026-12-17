@@ -44,6 +44,15 @@ SCHEMA = (
         at TEXT NOT NULL,        -- when, ISO 8601 UTC; rows older than link_reposts.RETENTION are deleted
         PRIMARY KEY (channel, url_key)
     )""",
+    """CREATE TABLE IF NOT EXISTS checkin_follows (
+        channel TEXT NOT NULL,       -- lower case
+        nick_key TEXT NOT NULL,      -- the nick in lower case
+        nick TEXT NOT NULL,          -- the nick as written, which the check-in lines show
+        untappd_name TEXT NOT NULL,  -- as Untappd writes it, proved by a code in its bio
+        untappd_uid INTEGER NOT NULL,  -- the account that gave the proof; a name can change hands, the uid can't
+        at TEXT NOT NULL,            -- when the signup was confirmed, ISO 8601 UTC
+        PRIMARY KEY (channel, nick_key)
+    )""",
 )
 
 

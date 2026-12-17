@@ -45,7 +45,7 @@ UNTAPPD_CLIENT_SECRET=your_untappd_client_secret
   error but the rest of the bot still starts and works fine. OMDb's free tier is licensed
   CC BY-NC 4.0 (non-commercial use only).
 - `UNTAPPD_CLIENT_ID` and `UNTAPPD_CLIENT_SECRET` — an Untappd API app's key, needed for `!beer`,
-  `!brewery` and `!trending`; if unset, they reply with an error but the rest of the bot still starts and works fine. The
+  `!brewery`, `!trending` and `!checkins`; if unset, they reply with an error but the rest of the bot still starts and works fine. The
   key is personal under Untappd's API terms: never share it.
 
 None of these keys are required for the bot to start — each missing key only disables the one
@@ -83,6 +83,7 @@ By default it connects to `irc.quakenet.org`. Server, port and nickname are set 
 | Beer | `!beer` | beer name, best as brewery and beer | `!beer founders kbs` |
 | Brewery | `!brewery` | brewery name | `!brewery sori brewing` |
 | Trending beers | `!trending` | none | `!trending` |
+| Untappd check-ins | `!checkins` | none, `add <untappd-name>`, or `remove` | `!checkins add olutmies` |
 | NHL live tracker | `!nhl` | `start`, `stop`, `next`, `next <team> [count]`, `now`, or `results` | `!nhl now` |
 | Superpesis live tracker | `!superpesis` | `start`, `stop`, or `next` | `!superpesis start` |
 | Ykköspesis live tracker | `!ykkospesis` | `start`, `stop`, or `next` | `!ykkospesis start` |
@@ -237,6 +238,21 @@ the key has no calls left, the reply says so and the bot makes no call for 10 mi
 `!brewery` does the same for a brewery: its type, city and country, rating, check-in count and
 Untappd link, e.g. `Brewery: Sori Brewing (Micro Brewery, Tallinn, Estonia) - 3.76/5 from 453k check-ins -
 https://untappd.com/brewery/58973 (via Untappd)`. It also takes two calls and is kept for 10 minutes.
+
+`!checkins` (channel-only) announces the channel's own Untappd check-ins as they are made, for the people
+who sign up for it, e.g. `Check-in: matti - KBS (Stout - Imperial / Double, 12%, Founders Brewing
+Co.) - rated 4.25/5 - https://untappd.com/user/olutmies/checkin/1234567890 (via Untappd)`. `!checkins add
+<untappd-name>` replies with a one-time code to put in About You in that Untappd profile's settings; the
+same command again within 30 minutes reads the profile, and if the code is there, the signup is stored (it
+can come out of About You after that). So nobody can sign up someone else's profile, and a private profile can't be followed. The
+signup is tied to the Untappd account, not only its name, so if the name ever passed to someone else, their
+check-ins would not be posted.
+`!checkins remove` takes the caller off, and `!checkins` alone lists who is followed. Every 10 minutes the
+bot reads each followed profile's newest check-ins, one call each and at most 5 people, from the same
+budget as the lookups; a round is skipped when fewer than 30 calls would be left for them. A new signup,
+or a restart, starts from the newest check-in, so nothing older is posted, and check-ins made while the
+bot was down are not. The venue and the check-in comment are never posted. Only the signups are stored
+(channel, nick, Untappd name and account id), in the bot's SQLite file; nothing else from Untappd is.
 
 `!trending` lists the three beers with the most recent check-ins on Untappd, from both of its trending
 lists (big breweries and craft) merged, each with its rating, its recent check-ins and its Untappd link,
@@ -423,7 +439,7 @@ is kept in the same SQLite file for 24 hours and then deleted.
 
 The bot joins the channels below, and which commands work in each is set in `channels.toml` at the
 repository root. Every channel gets the default set: every command in the [commands table](#commands)
-except the live trackers and `!joulukalenteri`, plus link titles, link penalties and repost notices. Those are channel-only: one works only in a
+except the live trackers, `!joulukalenteri` and `!checkins`, plus link titles, link penalties and repost notices. Those are channel-only: one works only in a
 channel that adds it, and typing it elsewhere is silently ignored. `!help` lists what works in the
 channel it is asked in.
 
@@ -431,7 +447,7 @@ channel it is asked in.
 |---|---|
 | `#smliiga` | `!liiga` |
 | `#valioliiga` | none |
-| `#nakkimuusi` | `!joulukalenteri` |
+| `#nakkimuusi` | `!joulukalenteri`, `!checkins` |
 | `#pesis.fi` | `!superpesis`, `!ykkospesis` |
 | `#nhl.fi` | `!nhl` |
 

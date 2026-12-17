@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 import time
 from collections import deque
 
@@ -212,7 +213,7 @@ class CallBudget:
     queries could spend the hour for everyone (security audit, 2026-12-09). A 429 or a reply saying
     few calls remain pauses the calls for `pause` seconds instead of calling on against a spent key,
     which the terms say can get the key revoked. The reset time isn't sent, so a pause is a guess
-    that the next call after it tests."""
+    that the next call after it tests. The check-in poster's thread uses it too, hence the lock."""
 
     def __init__(self, max_calls=90, window=3600, pause=600, clock=time.monotonic):
         self.max_calls = max_calls
@@ -221,26 +222,30 @@ class CallBudget:
         self.clock = clock
         self._calls = deque()
         self._paused_until = None
+        self._lock = threading.RLock()
 
     def take(self):
         """True, and the call is counted, when a call may be made now."""
-        if not self.available():
-            return False
-        self._calls.append(self.clock())
-        return True
+        with self._lock:
+            if not self.available():
+                return False
+            self._calls.append(self.clock())
+            return True
 
     def available(self):
         """How many calls may be made now: none while paused."""
-        now = self.clock()
-        if self._paused_until is not None and now < self._paused_until:
-            return 0
-        while self._calls and now - self._calls[0] >= self.window:
-            self._calls.popleft()
-        return max(self.max_calls - len(self._calls), 0)
+        with self._lock:
+            now = self.clock()
+            if self._paused_until is not None and now < self._paused_until:
+                return 0
+            while self._calls and now - self._calls[0] >= self.window:
+                self._calls.popleft()
+            return max(self.max_calls - len(self._calls), 0)
 
     def spent(self):
         """Untappd said the key has no calls left: stop calling for a while."""
-        self._paused_until = self.clock() + self.pause
+        with self._lock:
+            self._paused_until = self.clock() + self.pause
 
 
 def remaining_calls(headers):
@@ -251,7 +256,7 @@ def remaining_calls(headers):
         return None
 
 
-# One budget for the whole bot: the three commands are separate instances but share the key.
+# One budget for the whole bot: the commands and the check-in poster are separate instances but share the key.
 BUDGET = CallBudget()
 # !trending asks for its beers' ratings (one call each) only while this many calls would still be left
 # for !beer and !brewery, which have no other way to answer.

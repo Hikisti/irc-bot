@@ -30,14 +30,15 @@ def handler():
 
 class TestTheRealFile:
     # What worked where when the rules were spread over PRODUCTION_CHANNELS, each command's
-    # CHANNELS and EXCLUSIVE_CHANNELS. Moving them into channels.toml changed none of it. !joulukalenteri came
-    # later, channel-only from the start.
+    # CHANNELS and EXCLUSIVE_CHANNELS. Moving them into channels.toml changed none of it. !joulukalenteri and
+    # !checkins came later, channel-only from the start.
     CHANNEL_ONLY = {
         "!liiga": {"#smliiga"},
         "!nhl": {"#nhl.fi"},
         "!superpesis": {"#pesis.fi"},
         "!ykkospesis": {"#pesis.fi"},
         "!joulukalenteri": {"#nakkimuusi"},
+        "!checkins": {"#nakkimuusi"},
     }
     JOINED = ("#smliiga", "#valioliiga", "#nakkimuusi", "#pesis.fi", "#nhl.fi")
 

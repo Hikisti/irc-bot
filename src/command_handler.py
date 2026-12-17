@@ -13,6 +13,7 @@ from liiga_command import LiigaCommand
 from distance_command import DistanceCommand
 from imdb_command import ImdbCommand
 from beer_command import BeerCommand, BreweryCommand, TrendingCommand
+from checkins import CheckinsCommand
 from nhl_command import NHLCommand
 from pesis_command import SuperpesisCommand, YkkospesisCommand
 from joulukalenteri import JoulukalenteriCommand
@@ -49,6 +50,7 @@ class CommandHandler:
         BeerCommand,
         BreweryCommand,
         TrendingCommand,
+        CheckinsCommand,
         NHLCommand,
         SuperpesisCommand,
         YkkospesisCommand,

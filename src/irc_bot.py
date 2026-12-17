@@ -7,6 +7,7 @@ import sys
 import traceback
 
 from auto_start import AutoStarter
+from checkins import CheckinsPoster
 from channel_state import ChannelState
 from command_handler import CommandHandler
 from joulukalenteri import STATE_FILE as JOULUKALENTERI_STATE_FILE
@@ -56,6 +57,7 @@ class IrcBot:
         self.repost_notices = link_reposts.RepostNotices()
         self.auto_starter = None
         self.joulukalenteri_poster = None
+        self.checkins_poster = None
         self.channel_state = ChannelState()  # op and topic in each channel, from what the server says
 
     def connect(self):
@@ -143,6 +145,7 @@ class IrcBot:
                         self.join_channels()  # Join multiple channels
                         self._start_auto_starter()
                         self._start_joulukalenteri_poster()
+                        self._start_checkins_poster()
                     elif command == "433" and not self.registered:  # ERR_NICKNAMEINUSE
                         self._try_another_nick()
                     elif command == "PRIVMSG":
@@ -250,6 +253,15 @@ class IrcBot:
                 self.joulukalenteri_poster = JoulukalenteriPoster(
                     self, command, channels, state_file=JOULUKALENTERI_STATE_FILE)
                 self.joulukalenteri_poster.start()
+
+    def _start_checkins_poster(self):
+        """Like the auto starter: once per process, in the channels that have !checkins."""
+        if self.checkins_poster is None:
+            command = self.command_handler.commands_by_alias["!checkins"]
+            channels = self.command_handler.allowed_channels(command, self.channels)
+            if channels:
+                self.checkins_poster = CheckinsPoster(self, channels)
+                self.checkins_poster.start()
 
     def _report_refused_send(self, line):
         """Logs, in plain ASCII, that the server refused a message to a

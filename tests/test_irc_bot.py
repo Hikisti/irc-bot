@@ -1127,6 +1127,24 @@ class TestJoulukalenteriPosterStart:
 
     def test_the_welcome_starts_it(self, bot):
         TestListenDispatch()._stop_after_one_line(bot, b":irc.example.net 001 KukistiBot :Welcome\r\n")
-        with patch.object(bot, "join_channels"), patch.object(bot, "_start_joulukalenteri_poster") as start:
+        with patch.object(bot, "join_channels"), patch.object(bot, "_start_joulukalenteri_poster") as start, \
+                patch.object(bot, "_start_checkins_poster") as start_checkins:
             bot.listen()
         start.assert_called_once()
+        start_checkins.assert_called_once()
+
+
+class TestCheckinsPosterStart:
+    def test_started_once_in_the_channels_that_have_the_command(self, bot):
+        bot.channels = ["#nakkimuusi", "#smliiga"]
+        with patch("irc_bot.CheckinsPoster") as poster_class:
+            bot._start_checkins_poster()
+            bot._start_checkins_poster()
+        poster_class.assert_called_once_with(bot, ["#nakkimuusi"])
+        poster_class.return_value.start.assert_called_once()
+
+    def test_not_started_where_no_channel_has_it(self, bot):
+        bot.channels = ["#smliiga"]
+        with patch("irc_bot.CheckinsPoster") as poster_class:
+            bot._start_checkins_poster()
+        poster_class.assert_not_called()
