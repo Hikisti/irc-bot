@@ -420,13 +420,21 @@ class CheckinsPoster:
         posted, self._last_seen[key], skipped = new_checkins(items, last_seen)
         if skipped:
             print(f"Check-ins: {skipped} older new check-ins of one profile left out, more than {MAX_PER_ROUND} in a round")
+        if not posted:
+            return
+        # Read again just before posting: a round's polls take seconds, and someone removed meanwhile (by
+        # !checkins remove or the owner's command) must not be announced once more.
+        current = self._targets().get(key)
+        if current is None:
+            print(f"Check-ins: {len(posted)} new check-ins not posted, the signup is gone (removed during the round?)")
+            return
+        name, readers = current
         for item in posted:
             for channel, nick in readers:
                 line = format_checkin(item, nick, name)
                 if line:
                     self.irc_bot.send_message(channel, line)
-        if posted:
-            print(f"Check-ins: {len(posted)} posted")
+        print(f"Check-ins: {len(posted)} posted")
 
     def _failed(self, key):
         self._failures[key] = self._failures.get(key, 0) + 1
@@ -445,7 +453,7 @@ OWNER_USAGE = ("usage: python3 src/checkins.py list\n"
 def owner_command(argv, out=print):
     """The owner's way to see every signup and to remove one, from a shell on the server: nicks aren't owned
     on IRC, so the bot has no way to tell the owner's `!checkins remove <nick>` from anyone else's. The
-    poster reads the signups every round, so a removal takes effect at its next round. The exit status: 0
+    poster reads the signups again before it posts, so nothing more is posted for a removed one. The exit status: 0
     done, 1 nothing to remove, 2 a usage or database error."""
     if argv == ["list"]:
         rows = follows()
@@ -466,7 +474,7 @@ def owner_command(argv, out=print):
         if not removed:
             out(f"no signup for {nick} in {channel}")
             return 1
-        out(f"removed {nick} in {channel}; the poster drops it at its next round, within {POLL_SECONDS // 60} minutes")
+        out(f"removed {nick} in {channel}; nothing more is posted for it")
         return 0
     out(OWNER_USAGE)
     return 2

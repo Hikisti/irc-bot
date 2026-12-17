@@ -421,6 +421,36 @@ class TestPoster:
         assert p.client._get.calls[-1][1] == {"limit": 1}
         assert sent(bot) == []
 
+    @staticmethod
+    def remove_during_the_poll(p, channel, nick):
+        """The poll's reply comes back after `nick` was removed in `channel`, as when a remove lands mid-round."""
+        fetch = p.client._get
+
+        def get(path, params):
+            if params.get("min_id"):
+                checkins.remove_follow(channel, nick)
+            return fetch(path, params)
+        p.client._get = get
+
+    def test_a_signup_removed_during_the_round_is_not_announced(self, bot, capsys):
+        checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
+        p = poster(bot, checkins_reply(checkin(1)), checkins_reply(checkin(2)))
+        p.tick()
+        self.remove_during_the_poll(p, "#chan", "matti")
+        p.tick()
+        assert sent(bot) == []
+        assert "1 new check-ins not posted, the signup is gone" in capsys.readouterr().out
+
+    def test_a_removal_in_one_channel_leaves_the_others(self, bot):
+        checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
+        checkins.add_follow("#other", "Pekka", "olutmies", OLUTMIES)
+        p = poster(bot, checkins_reply(checkin(1)), checkins_reply(checkin(2)))
+        p.tick()
+        self.remove_during_the_poll(p, "#chan", "Matti")
+        p.tick()
+        assert [(channel, line.split(" - ")[0]) for channel, line in sent(bot)] == [
+            ("#Other", "Check-in: Pekka (olutmies)")]
+
     def test_an_odd_reply_counts_as_a_failure_and_posts_nothing(self, bot):
         checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
         p = poster(bot, checkins_reply(checkin(1)), {"checkins": "x"})
@@ -606,7 +636,7 @@ class TestOwnerCommand:
         checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
         checkins.add_follow("#chan", "Pekka", "viinimies", VIINIMIES)
         status, lines = self.run("remove", "#CHAN", "matti")
-        assert status == 0 and lines[0].startswith("removed matti in #CHAN")
+        assert (status, lines) == (0, ["removed matti in #CHAN; nothing more is posted for it"])
         assert checkins.follows() == [("#chan", "Pekka", "viinimies", VIINIMIES)]
 
     def test_nothing_to_remove(self):
