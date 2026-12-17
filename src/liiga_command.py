@@ -282,43 +282,61 @@ class LiigaCommand(LiigaGoalLedgerMixin, LiigaFinalMixin, LiigaGoalFormatMixin, 
         real "next date", so it's discarded rather than fed into
         min(next_dates) alongside a different tournament's real one.
         """
+        # Concurrently: the lists answered one after another, so a list
+        # hanging until its timeout held back every list after it, and a
+        # live poll's GOAL lines with them (2026-12-16: two polls about
+        # 20 s late).
+        results = self._fetch_concurrently(
+            self.TOURNAMENTS, lambda tournament: self._fetch_tournament(tournament, date_str, season)
+        )
         games = {}
         next_dates, previous_dates = [], []
         any_success = False
 
-        for tournament in self.TOURNAMENTS:
-            try:
-                resp = self.session.get(
-                    self.BASE_URL,
-                    params={"tournament": tournament, "season": season, "date": date_str},
-                    timeout=self.REQUEST_TIMEOUT_SECONDS,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                for g in (data.get("games") or []):
-                    gid = g.get("id")
-                    if gid is not None:
-                        games[gid] = g
-                next_game_date = data.get("nextGameDate")
-                if next_game_date and next_game_date > date_str:
-                    next_dates.append(next_game_date)
-                previous_game_date = data.get("previousGameDate")
-                if isinstance(previous_game_date, str) and previous_game_date < date_str:
-                    previous_dates.append(previous_game_date)
-                any_success = True
-            except (ValueError, AttributeError, TypeError) as e:
-                # Checked before RequestException below: requests'
-                # JSONDecodeError (raised by resp.json() on a non-JSON
-                # body) is *also* a RequestException, so it would
-                # otherwise always be misreported as a request failure
-                # even though the server did respond.
-                print(f"Liiga API returned unexpected data for tournament={tournament}: {e}")
-            except requests.exceptions.RequestException as e:
-                print(f"Liiga API request failed for tournament={tournament}: {e}")
+        for tournament in self.TOURNAMENTS:  # merged in this order, whatever order they answered in
+            result = results.get(tournament)
+            if result is None:
+                continue
+            tournament_games, next_game_date, previous_game_date = result
+            games.update(tournament_games)
+            if next_game_date and next_game_date > date_str:
+                next_dates.append(next_game_date)
+            if isinstance(previous_game_date, str) and previous_game_date < date_str:
+                previous_dates.append(previous_game_date)
+            any_success = True
 
         if not any_success:
             return None, None, None
         return games, (min(next_dates) if next_dates else None), (max(previous_dates) if previous_dates else None)
+
+    def _fetch_tournament(self, tournament, date_str, season):
+        """One tournament's ({game_id: game}, nextGameDate, previousGameDate)
+        for one date, or None if the request failed or the response
+        couldn't be read (logged either way)."""
+        try:
+            resp = self.session.get(
+                self.BASE_URL,
+                params={"tournament": tournament, "season": season, "date": date_str},
+                timeout=self.REQUEST_TIMEOUT_SECONDS,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            games = {}
+            for g in (data.get("games") or []):
+                gid = g.get("id")
+                if gid is not None:
+                    games[gid] = g
+            return games, data.get("nextGameDate"), data.get("previousGameDate")
+        except (ValueError, AttributeError, TypeError) as e:
+            # Checked before RequestException below: requests'
+            # JSONDecodeError (raised by resp.json() on a non-JSON
+            # body) is *also* a RequestException, so it would
+            # otherwise always be misreported as a request failure
+            # even though the server did respond.
+            print(f"Liiga API returned unexpected data for tournament={tournament}: {e}")
+        except requests.exceptions.RequestException as e:
+            print(f"Liiga API request failed for tournament={tournament}: {e}")
+        return None
 
     def _fetch_next_gameday(self):
         """Returns (date_str, games_dict) for the closest date (today or

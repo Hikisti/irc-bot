@@ -1067,6 +1067,41 @@ class TestFetchTodayGames:
 
         assert result == {42: good_game}
 
+    def test_the_tournaments_are_fetched_at_the_same_time(self, liiga_command):
+        # One after another, a list that hangs until its timeout held back every
+        # list after it (2026-12-16: two live polls about 20 s late). The barrier
+        # opens only with every request waiting at once; one at a time it times out.
+        barrier = threading.Barrier(len(liiga_command.TOURNAMENTS), timeout=2)
+        good_game = make_game(gid=42)
+
+        def fake_get(url, params=None, timeout=None):
+            barrier.wait()
+            games = [good_game] if params["tournament"] == "runkosarja" else []
+            return self._make_response(payload={"games": games})
+
+        with patch.object(liiga_command.session, "get", side_effect=fake_get):
+            result = liiga_command._fetch_today_games()
+
+        assert result == {42: good_game}
+
+    def test_a_game_in_two_lists_is_merged_in_list_order_not_answer_order(self, liiga_command):
+        playoffs_answered = threading.Event()
+        regular, playoff = make_game(gid=5, ended=False), make_game(gid=5, ended=True)
+
+        def fake_get(url, params=None, timeout=None):
+            if params["tournament"] == "runkosarja":
+                playoffs_answered.wait(timeout=2)  # answers last
+                return self._make_response(payload={"games": [regular]})
+            if params["tournament"] == "playoffs":
+                playoffs_answered.set()
+                return self._make_response(payload={"games": [playoff]})
+            return self._make_response()
+
+        with patch.object(liiga_command.session, "get", side_effect=fake_get):
+            result = liiga_command._fetch_today_games()
+
+        assert result == {5: playoff}  # the later list in TOURNAMENTS wins, as before
+
     def test_malformed_json_shape_for_one_tournament_is_skipped(self, liiga_command):
         good_game = make_game(gid=7)
 
