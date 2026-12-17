@@ -1,7 +1,8 @@
 version: 2
 updates:
-  # requirements.txt and requirements-dev.txt are pip-compile locks, so Dependabot sees every package, not
-  # only the five the bot imports. Grouped: at most one pull request a week, as every merge restarts the bot.
+  # requirements.txt and requirements-dev.txt are pip-compile locks of the .in files. Dependabot reads the .in
+  # files and bumps only the packages they name; a package only the locks list moves with a security update.
+  # Grouped: at most one pull request a week, as every merge restarts the bot.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

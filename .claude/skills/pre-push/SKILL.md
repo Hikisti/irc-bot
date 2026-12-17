@@ -1,6 +1,6 @@
 ---
 name: pre-push
-description: The checks before a git push to main (or merging a pull request, a Dependabot bump included), which deploys to production and may restart the live bot - what goes out, whether the deploy restarts the bot, which games are on or about to start, whether a move-only commit really only moved lines, server details or issue numbers in the outgoing diff, lint and the full suite - ending in a go / no-go for Heikki to confirm. Use whenever a push (or merging a PR to main) is about to happen, when Heikki types /pre-push, or asks whether it is safe to push now.
+description: The checks before a git push to main (or merging a pull request, a Dependabot bump included), which deploys to production and may restart the live bot - what goes out, whether the deploy restarts the bot, which games are on or about to start, whether a move-only commit really only moved lines, server details or issue numbers in the outgoing diff, lint and the full suite - ending in a go / no-go for Heikki to confirm; also the monthly re-lock of the dependency locks, which Dependabot no longer covers. Use whenever a push (or merging a PR to main) is about to happen, when Heikki types /pre-push, asks whether it is safe to push now, or asks to re-lock or upgrade the dependency locks.
 ---
 
 # Pre-push check
@@ -120,11 +120,14 @@ pull request, so answer these from the pull request itself:
   CI on the pull request installs each lock with `--require-hashes --only-binary=:all:`, the way
   the server does, and runs the tests. Merge only after `gh pr checks N` is green.
 
-  The bumps before the hashed locks touched one lock file each, so the first bump since then
-  shows how Dependabot handles the `.in` files and the hashes. If it leaves an `.in` file or the
-  dev lock behind, don't merge it. Close it, then make the same bump by hand: edit the `.in` file
-  and run each lock's header command, `requirements.txt` first (CLAUDE.md, "Commands"). That
-  becomes an ordinary commit and push.
+  Since the `.in` files exist, Dependabot reads them and checks only the packages they name (its
+  2026-12-11 run's log: `"dependency-type":"direct"`, nine packages checked), and compiles with its
+  own pip-tools (7.6.1 then, against our pinned 7.7.0). The lock check compares packages, versions and
+  hashes, not formatting, so a lock compiled by another pip-tools passes as long as the pins come out
+  the same. A version update never bumps a package the `.in` files don't name; only a security
+  update does. If a pull request leaves an `.in` file or the dev lock behind, don't merge it. Close
+  it, then make the same bump by hand: edit the `.in` file and run each lock's header command,
+  `requirements.txt` first (CLAUDE.md, "Commands"). That becomes an ordinary commit and push.
 - **The report** adds a line per pull request, e.g.
   `PR #98 Bump ruff 0.17.5 -> 0.17.6: dev only, no restart; changelog: lint fixes only; checks green.`
 - **The go** is `pr N` (step 4), then `gh pr merge N --merge`, the merge-commit style of the earlier
@@ -132,3 +135,37 @@ pull request, so answer these from the pull request itself:
 - **After the merge,** `origin/main` has moved. Before pushing local commits, run
   `git pull --rebase` and run this skill again for what is left to push. Follow the deploy as for a
   push. After a runtime bump, try the affected command live (a real `!stock` after `yfinance`).
+
+## 6. The monthly re-lock
+
+Dependabot bumps only what the `.in` files name (section 5), so the packages only the locks list
+(pandas, urllib3, idna, soupsieve and the rest) stay where the last compile left them until a
+security update moves one. Once a month, early in the month, upgrade them by hand.
+
+1. Re-lock, in this order (the dev lock is constrained by `requirements.txt`), each with its
+   header's command plus `--upgrade`, run from `.venv-tools`:
+
+       .venv-tools/bin/pip-compile --upgrade --generate-hashes --output-file=requirements.txt --strip-extras requirements.in
+       .venv-tools/bin/pip-compile --upgrade --generate-hashes --output-file=requirements-dev.txt --strip-extras requirements-dev.in
+       .venv-tools/bin/pip-compile --upgrade --allow-unsafe --generate-hashes --output-file=requirements-tools.txt --strip-extras requirements-tools.in
+
+   The `.in` pins hold, so only packages the `.in` files don't name move. A package that should
+   move too is Dependabot's job, or an edit to its `.in` file first.
+2. Read the diff package by package, as for a Dependabot pull request (section 5): a major version
+   of anything `requests` uses (`urllib3`, `idna`, `charset-normalizer`, `certifi`) is a scoped
+   security audit first, and a package a command leans on (`pandas`, through `yfinance`, for
+   `!stock`) gets its changelog read.
+3. Check that the server can install it, the way the deploy does, then the lock check:
+
+       .venv/bin/pip install --dry-run --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt
+       .venv-tools/bin/python tools/lock_check.py
+
+   A package with no wheel for the server fails the first; pin it back in the `.in` file and
+   re-lock rather than relax `--only-binary`.
+4. Update `.venv` from the new locks, then lint, the full suite, and the commands the bumps touch
+   live (`!stock`, a link title, `!liiga now`). If `requirements-tools.txt` changed, rebuild
+   `.venv-tools` from it too.
+5. One commit, `Locks: monthly re-lock (<month>)`, listing every version change. It changes
+   `requirements.txt`, so the push restarts the bot: steps 1-4 of this skill, on a morning
+   without tracked games. The next one is due a month after the last:
+   `git log -1 --format=%cs --grep="monthly re-lock"`.
