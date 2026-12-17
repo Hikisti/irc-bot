@@ -247,7 +247,9 @@ same command again within 30 minutes reads the profile, and if the code is there
 can come out of About You after that). So nobody can sign up someone else's profile, and a private profile can't be followed. The
 signup is tied to the Untappd account, not only its name, so if the name ever passed to someone else, their
 check-ins would not be posted.
-`!checkins remove` takes the caller off, and `!checkins` alone lists who is followed. Every 10 minutes the
+`!checkins remove` takes the caller off, and `!checkins` alone lists who is followed. Nicks aren't owned on
+IRC, so the bot's owner removes someone else's signup from a shell on the server instead:
+`python3 src/checkins.py list` and `python3 src/checkins.py remove <channel> <nick>`. Every 10 minutes the
 bot reads each followed profile's newest check-ins, one call each and at most 5 people, from the same
 budget as the lookups; a round is skipped when fewer than 30 calls would be left for them. A new signup,
 or a restart, starts from the newest check-in, so nothing older is posted, and check-ins made while the

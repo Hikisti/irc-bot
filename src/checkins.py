@@ -10,6 +10,7 @@ import datetime
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 import traceback
@@ -409,3 +410,43 @@ class CheckinsPoster:
             self._dropped.add(key)
             print(f"Check-ins: a followed profile failed {MAX_FAILURES} polls in a row (private now, renamed or gone?), "
                   f"no longer polled until it is removed and signed up again")
+
+
+# --- The owner's command line, run on the server ---
+
+OWNER_USAGE = ("usage: python3 src/checkins.py list\n"
+               "       python3 src/checkins.py remove <channel> <nick>")
+
+
+def owner_command(argv, out=print):
+    """The owner's way to see every signup and to remove one, from a shell on the server: nicks aren't owned
+    on IRC, so the bot has no way to tell the owner's `!checkins remove <nick>` from anyone else's. The
+    poster reads the signups every round, so a removal takes effect at its next round. The exit status: 0
+    done, 1 nothing to remove, 2 a usage or database error."""
+    if argv == ["list"]:
+        rows = follows()
+        if rows is None:
+            out("error: could not read the signups")
+            return 2
+        for channel, nick, name, uid in rows:
+            out(f"{channel}  {nick}  ({name}, uid {uid})")
+        if not rows:
+            out("no signups")
+        return 0
+    if len(argv) == 3 and argv[0] == "remove":
+        channel, nick = argv[1], argv[2]
+        removed = remove_follow(channel, nick)
+        if removed is None:
+            out("error: could not reach the database")
+            return 2
+        if not removed:
+            out(f"no signup for {nick} in {channel}")
+            return 1
+        out(f"removed {nick} in {channel}; the poster drops it at its next round, within {POLL_SECONDS // 60} minutes")
+        return 0
+    out(OWNER_USAGE)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(owner_command(sys.argv[1:]))

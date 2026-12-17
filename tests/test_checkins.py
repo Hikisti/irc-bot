@@ -587,3 +587,45 @@ class TestHardening:
         clock.now += checkins.CHECK_GAP_SECONDS
         command._get = FakeGet(user_reply("", user_name="viinimies", uid=VIINIMIES))
         assert "isn't in viinimies's" in command.execute("add viinimies", channel="#chan", nick="matti")
+
+
+class TestOwnerCommand:
+    def run(self, *argv):
+        lines = []
+        status = checkins.owner_command(list(argv), out=lines.append)
+        return status, lines
+
+    def test_list(self):
+        checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
+        assert self.run("list") == (0, [f"#chan  Matti  (olutmies, uid {OLUTMIES})"])
+
+    def test_list_with_no_signups(self):
+        assert self.run("list") == (0, ["no signups"])
+
+    def test_remove_someone_elses_signup(self):
+        checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
+        checkins.add_follow("#chan", "Pekka", "viinimies", VIINIMIES)
+        status, lines = self.run("remove", "#CHAN", "matti")
+        assert status == 0 and lines[0].startswith("removed matti in #CHAN")
+        assert checkins.follows() == [("#chan", "Pekka", "viinimies", VIINIMIES)]
+
+    def test_nothing_to_remove(self):
+        assert self.run("remove", "#chan", "matti") == (1, ["no signup for matti in #chan"])
+
+    @pytest.mark.parametrize("argv", [[], ["remove"], ["remove", "#chan"], ["list", "x"], ["drop", "#chan", "matti"]])
+    def test_usage(self, argv):
+        status, lines = self.run(*argv)
+        assert status == 2 and lines == [checkins.OWNER_USAGE]
+
+    def test_an_unreachable_database(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "missing-dir" / "db.sqlite3"))
+        assert self.run("list")[0] == 2
+        assert self.run("remove", "#chan", "matti")[0] == 2
+
+    def test_the_poster_stops_at_its_next_round(self, bot):
+        checkins.add_follow("#chan", "Matti", "olutmies", OLUTMIES)
+        p = poster(bot, checkins_reply(checkin(1)))
+        p.tick()
+        self.run("remove", "#chan", "Matti")
+        p.tick()
+        assert len(p.client._get.calls) == 1 and p._last_seen == {}
