@@ -657,3 +657,24 @@ class TestNicksFoldLikeTheServer:
         code = code_of(command.execute("add viinimies", channel="#chan", nick="Pekka["))
         command._get = FakeGet(user_reply(code, user_name="viinimies", uid=VIINIMIES))
         assert "will be announced" in command.execute("add viinimies", channel="#chan", nick="pekka{")
+
+
+class TestDropSignupsOutside:
+    def test_keeps_the_given_channels_and_drops_the_rest(self):
+        checkins.add_follow("#chan", "matti", "olutmies", OLUTMIES)
+        checkins.add_follow("#other", "pekka", "olutmies", OLUTMIES)
+        checkins.add_follow("#gone", "liisa", "viinimies", VIINIMIES)
+        assert checkins.drop_signups_outside(["#CHAN", "#other"]) == 1
+        assert [row[0] for row in checkins.follows()] == ["#chan", "#other"]
+
+    def test_no_channel_with_the_command_drops_them_all(self):
+        checkins.add_follow("#chan", "matti", "olutmies", OLUTMIES)
+        assert checkins.drop_signups_outside([]) == 1 and checkins.follows() == []
+
+    def test_nothing_to_drop(self):
+        assert checkins.drop_signups_outside(["#chan"]) == 0
+
+    def test_an_unreachable_database(self, monkeypatch, tmp_path, capsys):
+        monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "missing-dir" / "db.sqlite3"))
+        assert checkins.drop_signups_outside(["#chan"]) is None
+        assert "Check-ins: failed to drop the signups of channels without !checkins" in capsys.readouterr().out

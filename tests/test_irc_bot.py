@@ -1148,3 +1148,23 @@ class TestCheckinsPosterStart:
         with patch("irc_bot.CheckinsPoster") as poster_class:
             bot._start_checkins_poster()
         poster_class.assert_not_called()
+
+    def test_signups_of_channels_without_the_command_are_dropped(self, bot, capsys):
+        import checkins
+        checkins.add_follow("#nakkimuusi", "matti", "olutmies", 7)
+        checkins.add_follow("#smliiga", "pekka", "viinimies", 8)
+        bot.channels = ["#nakkimuusi", "#smliiga"]
+        with patch("irc_bot.CheckinsPoster"):
+            bot._start_checkins_poster()
+        assert [row[0] for row in checkins.follows()] == ["#nakkimuusi"]
+        assert "Check-ins: 1 signups dropped, their channels no longer have !checkins" in capsys.readouterr().out
+
+    def test_a_debug_run_keeps_the_real_channels_signups(self, bot):
+        # --debug joins only the debug channel, which hasn't !checkins; channels.toml's own list decides.
+        import checkins
+        checkins.add_follow("#nakkimuusi", "matti", "olutmies", 7)
+        bot.channels = ["#bottest123"]
+        with patch("irc_bot.CheckinsPoster") as poster_class:
+            bot._start_checkins_poster()
+        poster_class.assert_not_called()
+        assert [row[0] for row in checkins.follows()] == ["#nakkimuusi"]

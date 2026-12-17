@@ -96,6 +96,20 @@ def remove_follow(channel, nick):
         return None
 
 
+def drop_signups_outside(channels):
+    """Deletes the signups of every channel not in `channels` (the channels channels.toml gives !checkins), and
+    returns how many went, or None if the database cannot be reached. A person signed up for one channel; a
+    channel that drops the command shouldn't bring their announcements back if it is ever added again."""
+    keep = sorted({channel.lower() for channel in channels})
+    try:
+        with database.connect() as conn:
+            return conn.execute(
+                f"DELETE FROM checkin_follows WHERE channel NOT IN ({', '.join('?' * len(keep))})", keep).rowcount
+    except (sqlite3.Error, OSError) as e:
+        _journal("drop the signups of channels without !checkins", e)
+        return None
+
+
 # --- Decisions, without a network ---
 
 def valid_name(name):

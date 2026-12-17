@@ -7,7 +7,7 @@ import sys
 import traceback
 
 from auto_start import AutoStarter
-from checkins import CheckinsPoster
+from checkins import CheckinsPoster, drop_signups_outside
 from channel_state import ChannelState
 from command_handler import CommandHandler
 from joulukalenteri import STATE_FILE as JOULUKALENTERI_STATE_FILE
@@ -255,9 +255,15 @@ class IrcBot:
                 self.joulukalenteri_poster.start()
 
     def _start_checkins_poster(self):
-        """Like the auto starter: once per process, in the channels that have !checkins."""
+        """Like the auto starter: once per process, in the channels that have !checkins. First the signups of
+        channels that no longer have it are dropped, judged by channels.toml's production channels, never by
+        the joined ones: a --debug run joins only the debug channel and would otherwise drop them all."""
         if self.checkins_poster is None:
             command = self.command_handler.commands_by_alias["!checkins"]
+            configured = self.command_handler.allowed_channels(command, self.command_handler.channel_config.channels)
+            dropped = drop_signups_outside(configured)
+            if dropped:
+                print(f"Check-ins: {dropped} signups dropped, their channels no longer have !checkins")
             channels = self.command_handler.allowed_channels(command, self.channels)
             if channels:
                 self.checkins_poster = CheckinsPoster(self, channels)
