@@ -12,7 +12,7 @@ Heikki for it) holds the server access details and runbook.
 
     python3 -m venv .venv && .venv/bin/pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt
     .venv/bin/ruff check src tests tools          # lint; CI fails on any finding
-    .venv/bin/pytest -q                           # full suite
+    .venv/bin/pytest -q -n auto                   # full suite, in parallel as CI runs it
     .venv/bin/pytest tests/test_whatever.py -q    # one file
     .venv/bin/pytest --cov=src --cov-report=term-missing
 

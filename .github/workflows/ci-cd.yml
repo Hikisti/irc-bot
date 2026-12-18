@@ -17,9 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
+      # pip's download cache only saves fetching the files: every install below still checks each one against
+      # the lock's hashes, so a cached file that does not match is refused, not installed.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       # The runtime lock alone first, exactly as the deploy installs it on the server: a lock that only installs
       # together with the dev lock would pass here and fail there, after the checkout has already moved on.
@@ -32,8 +38,9 @@ jobs:
       - name: Lint
         run: ruff check src tests tools
 
+      # In parallel, one worker per core: the suite is most of the time from a push to the restart.
       - name: Run tests
-        run: pytest
+        run: pytest -n auto
 
   locks:
     name: Lock check
@@ -45,6 +52,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-tools.txt
 
       # pip-tools from its own hashed lock, so the tool that checks the locks is pinned the same way (#102). Off
       # main it comes from main's lock: a pull request that bumps pip-tools is checked by the version already

@@ -27,7 +27,9 @@ Then run lint and the full suite on what is about to go out (CI would refuse a f
 only after the push has been made):
 
     .venv/bin/ruff check src tests tools
-    .venv/bin/pytest -q
+    .venv/bin/pytest -q -n auto
+
+(`-n auto` runs the suite in parallel, as CI does.)
 
 ## 2. Read the results
 
