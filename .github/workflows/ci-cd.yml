@@ -21,8 +21,9 @@ jobs:
         with:
           python-version: "3.14"
 
-      # The runtime lock alone first, exactly as the deploy installs it on the server: a lock that only installs
-      # together with the dev lock would pass here and fail there, after the checkout has already moved on.
+      # The runtime lock alone first, with the same packages and checks as the deploy's install on the server: a
+      # lock that only installs together with the dev lock would pass here and fail there, after the checkout has
+      # already moved on.
       # --no-compile only skips writing bytecode for every installed module (most of the install's time); the
       # tests compile what they import, and the packages installed are the same.
       - name: Install the runtime lock
