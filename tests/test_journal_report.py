@@ -545,6 +545,30 @@ class TestLevelFinal:
         assert "game 7: goal (team 20, 1-3) held, same as (team 20, 1-2)" in text
         assert "game 7: goal (team 20, 1-2) is now (team 20, 1-3)" in text
 
+    def test_the_bots_own_135_lines_round_trip_and_are_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play, make_pbp
+        nhl = NHLCommand()
+        first = goal_play(event_id=151, event_owner_team_id=20, scoring_player_id=4, home_score=0, away_score=2,
+                          time_in_period="03:04", period_number=1)
+        copy = goal_play(event_id=160, event_owner_team_id=20, scoring_player_id=4, home_score=0, away_score=3,
+                         time_in_period="04:07", period_number=1)
+        second = goal_play(event_id=170, event_owner_team_id=20, scoring_player_id=4, home_score=0, away_score=3,
+                           time_in_period="04:20", period_number=1)
+        record = {}
+        hold = nhl.SAME_SCORER_HOLD_POLLS
+        for plays in [[first], [first, copy], [first]] + [[first, second]] * (hold + 1):
+            _, _, record = nhl._resolve_goals(make_pbp(game_id=7, home_id=10, away_id=20, plays=plays), record)
+        lines = [line("00:16:20", text) for text in capsys.readouterr().out.splitlines()]
+        kinds = [e["kind"] for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        assert kinds == ["copy_held", "copy_left", "copy_held", "copy_announced"]
+        text = jr.render(report(*lines))
+        assert ("a new goal by the scorer of a listed goal, near its clock, held as a possible copy (#135): held 2 "
+                "time(s), left the feed while held 1, announced after the hold 1") in text
+        assert "game 7: goal (team 20, 0-3) as event [160] held, near (team 20, 0-2)" in text
+        assert "game 7: event 160 left after 1 poll(s)" in text
+        assert "game 7: goal (team 20, 0-3) announced after the hold" in text
+
     def test_the_bots_own_95_lines_round_trip_and_are_reported(self, capsys):
         from nhl_command import NHLCommand
         from tests.nhl_test_helpers import goal_play, make_pbp

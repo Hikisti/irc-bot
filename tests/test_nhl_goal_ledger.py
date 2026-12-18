@@ -1224,3 +1224,109 @@ class TestRunningScoresDisagree:
         shootout = goal_play(event_id=900, period_number=5, period_type="SO", time_in_period="00:00",
                              home_score=0, away_score=0)
         assert nhl_command._running_scores_agree([*earlier, shootout])
+
+
+class TestSameScorerListedAgainAMinuteLater:
+    """Issue #135 (2026-12-17/18, Boston - St. Louis): McTavish's 0-2 goal at 03:04 of the 1st was announced, and
+    at the next poll the feed listed it a second time, under a new event id at 0-3 and 04:07, next to the first
+    entry. A poll later neither entry was listed, then the first came back alone. The channel got GOAL 0-2, GOAL 0-3
+    and NO GOAL "disallowed" for the 0-3 one; the official play-by-play has one goal, 0-2 at 04:11, no challenge."""
+
+    HOME, AWAY = TestRetraction.HOME, TestRetraction.AWAY
+    _pbp, _goal, _run = TestRetraction._pbp, TestRetraction._goal, TestRetraction._run
+    _retractions, _goals = TestRetraction._retractions, TestRetraction._goals
+    NEIGHBOURS, MCTAVISH = 2, 4
+
+    def _neighbours(self):
+        return self._goal(89, home=0, away=1, scorer=self.NEIGHBOURS, period_number=1, time_in_period="02:56")
+
+    def _first(self, clock="03:04"):
+        return self._goal(151, home=0, away=2, scorer=self.MCTAVISH, period_number=1, time_in_period=clock)
+
+    def _copy(self):
+        return self._goal(160, home=0, away=3, scorer=self.MCTAVISH, period_number=1, time_in_period="04:07")
+
+    def _night(self):
+        """The feeds at the bot's polls from 00:15:19 UTC, every 30 s. The journal fixes the alignment: the copy
+        was announced at 00:16:20, the first entry was 'back after 1 missed poll' at 00:17:20, and the copy was
+        'gone' at 00:18:20 and retracted at 00:19:50 with no reason, so both were missing at 00:16:50 only."""
+        n = self._neighbours()
+        return [self._pbp(n),
+                self._pbp(n, self._first()),
+                self._pbp(n, self._first(), self._copy()),
+                self._pbp(n),
+                self._pbp(n, self._first())] + \
+            [self._pbp(n, self._first("04:11"))] * TestRetraction.NO_REASON_MISSES
+
+    def test_the_night_as_it_happened_gives_one_line_and_no_retraction(self, nhl_command):
+        lines = self._run(nhl_command, self._night())
+        mctavish = [line for line in self._goals(lines) if f"P{self.MCTAVISH} X" in line]
+        assert self._retractions(lines) == []
+        assert len(mctavish) == 1 and "0-2" in mctavish[0]
+
+    def test_the_held_copy_is_journaled(self, nhl_command, capsys):
+        self._run(nhl_command, self._night())
+        out = capsys.readouterr().out
+        assert ("NHL: game 1: goal (team 20, 0-3) as event [160] has the scorer and period of goal (team 20, 0-2), "
+                f"which is still listed, holding it up to {NHLGoalLedgerMixin.SAME_SCORER_HOLD_POLLS} poll(s)") in out
+        assert ("NHL: game 1: goal held as a possible copy, event 160 left the feed after 1 poll(s), "
+                "never announced") in out
+
+    def _second_goal(self, clock="04:07"):
+        return self._goal(160, home=0, away=3, scorer=self.MCTAVISH, period_number=1, time_in_period=clock)
+
+    def test_a_real_second_goal_by_the_scorer_is_announced_after_the_hold(self, nhl_command, capsys):
+        n, first = self._neighbours(), self._first()
+        hold = NHLGoalLedgerMixin.SAME_SCORER_HOLD_POLLS
+        feeds = [self._pbp(n), self._pbp(n, first)] + [self._pbp(n, first, self._second_goal())] * (hold + 2)
+        lines = self._run(nhl_command, feeds)
+        mctavish = [line for line in self._goals(lines) if f"P{self.MCTAVISH} X" in line]
+        assert self._retractions(lines) == []
+        assert len(mctavish) == 2 and "0-3" in mctavish[1]
+        assert ("NHL: game 1: goal (team 20, 0-3) as event [160] is still listed after "
+                f"{hold} poll(s) held as a possible copy, announcing it") in capsys.readouterr().out
+
+    def test_the_second_goal_is_not_held_one_poll_longer_than_the_hold(self, nhl_command):
+        n, first = self._neighbours(), self._first()
+        feeds = [self._pbp(n), self._pbp(n, first)] + \
+            [self._pbp(n, first, self._second_goal())] * (NHLGoalLedgerMixin.SAME_SCORER_HOLD_POLLS + 1)
+        lines = self._run(nhl_command, feeds)
+        assert len([line for line in self._goals(lines) if f"P{self.MCTAVISH} X" in line]) == 2
+
+    def test_a_second_goal_by_the_scorer_further_away_is_not_held(self, nhl_command):
+        n, first = self._neighbours(), self._first()
+        lines = self._run(nhl_command, [self._pbp(n), self._pbp(n, first), self._pbp(n, first, self._second_goal("04:35"))])
+        assert len([line for line in self._goals(lines) if f"P{self.MCTAVISH} X" in line]) == 2
+
+    # -- the rule on its own ------------------------------------------------
+
+    def _record_after_first(self, nhl_command):
+        return nhl_command._resolve_goals(self._pbp(self._neighbours(), self._first()), {})[2]
+
+    def test_a_listed_goal_of_the_scorer_near_the_new_one_is_found(self, nhl_command):
+        record = self._record_after_first(nhl_command)
+        assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), self._copy(),
+                                                 {89, 151}) == ("score", self.AWAY, 0, 2)
+
+    def test_a_goal_of_the_scorer_no_longer_listed_is_not_found(self, nhl_command):
+        record = self._record_after_first(nhl_command)
+        assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), self._copy(), {89}) is None
+
+    def test_another_scorer_is_not_found(self, nhl_command):
+        record = self._record_after_first(nhl_command)
+        other = self._goal(160, home=0, away=3, scorer=7, period_number=1, time_in_period="04:07")
+        assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), other, {89, 151}) is None
+
+    def test_another_period_is_not_found(self, nhl_command):
+        record = self._record_after_first(nhl_command)
+        later = self._goal(160, home=0, away=3, scorer=self.MCTAVISH, period_number=2, time_in_period="03:04")
+        assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), later, {89, 151}) is None
+
+    def test_the_window_is_the_constant(self, nhl_command):
+        record = self._record_after_first(nhl_command)
+        window = NHLGoalLedgerMixin.SAME_SCORER_CLOCK_SECONDS
+        edge, past = 184 + window, 184 + window + 1  # the first entry is at 03:04, 184 s
+        at = lambda s: self._goal(160, home=0, away=3, scorer=self.MCTAVISH, period_number=1,  # noqa: E731
+                                  time_in_period=f"{s // 60:02}:{s % 60:02}")
+        assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), at(edge), {89, 151}) is not None
+        assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), at(past), {89, 151}) is None

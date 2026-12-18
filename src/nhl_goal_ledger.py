@@ -37,6 +37,12 @@ class NHLGoalLedgerMixin:
     # A posted goal that left the feed is taken as corrected, not disallowed, by a new goal of its team in its period
     # within this much game clock. One corrected goal's clock moved 10 s between polls (2026-12-10, #112).
     CORRECTED_GOAL_CLOCK_SECONDS = 15
+    # A new goal with the scorer, team and period of a posted goal still listed, within this much game clock of it,
+    # is held this many polls (about 60 s). The feed has listed one goal a second time 63 s later on the clock, for
+    # one poll (2026-12-17, #135); a player really scoring twice that fast is not rare (12 times within 90 s in 40
+    # probe runs, about 2200 goals, none of them removed), so the hold is short and the goal goes out after it.
+    SAME_SCORER_CLOCK_SECONDS = 90
+    SAME_SCORER_HOLD_POLLS = 2
 
     # How far before/after a removed goal's clock a challenge stoppage may
     # sit and still be taken as its explanation (seen: from 31 s before the
@@ -139,7 +145,12 @@ class NHLGoalLedgerMixin:
           - new goals while the listed running scores disagree: held for
             CONTRADICTION_HOLD_POLLS polls under a ("disagree",) key that
             holds no ids, then announced as usual; one that leaves while
-            held is never announced.
+            held is never announced;
+          - a new goal with the scorer, team and period of a posted goal that
+            is still listed, within SAME_SCORER_CLOCK_SECONDS of its clock:
+            held for SAME_SCORER_HOLD_POLLS polls under a ("copy", event id)
+            key that holds no ids, then announced if still listed; one that
+            leaves while held is never announced.
         New goals come back in play order across both teams."""
         record = {key: dict(rec, ids=list(rec["ids"])) for key, rec in announced.items()}
         by_key = {}
@@ -238,6 +249,21 @@ class NHLGoalLedgerMixin:
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} is still listed after "
                       f"{self.INSERTED_GOAL_HOLD_POLLS} poll(s) on hold, announcing it")
                 record.pop(held_key, None)
+            copy_of = None if seed or rec is not None or not ids else self._scorer_listed_nearby(record, key, plays[0],
+                                                                                                listed_ids)
+            if copy_of is not None:
+                copy_key = next((k for k in record if k[0] == "copy" and k[1] in ids), ("copy", ids[0]))
+                polls = record.get(copy_key, {}).get("polls", 0) + 1
+                if polls <= self.SAME_SCORER_HOLD_POLLS:
+                    if polls == 1:
+                        print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} has the scorer "
+                              f"and period of goal {self._key_text(copy_of)}, which is still listed, holding it up to "
+                              f"{self.SAME_SCORER_HOLD_POLLS} poll(s)")
+                    record[copy_key] = dict(self._new_record([], None), polls=polls)
+                    continue
+                print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} is still listed after "
+                      f"{self.SAME_SCORER_HOLD_POLLS} poll(s) held as a possible copy, announcing it")
+                record.pop(copy_key, None)
             replaced = None if seed else self._replaced_after_move(pbp, record, key, listed_ids)
             if replaced is not None:
                 posted = record.pop(replaced)["posted"]
@@ -285,11 +311,13 @@ class NHLGoalLedgerMixin:
             rec["retracted"] = True
             gone.append(rec["posted"])
 
-        known_ids = {i for k, r in record.items() if k[0] != "held" for i in r["ids"]}
-        for key in [k for k in record if k[0] == "held" and (k[1] not in listed_ids or k[1] in known_ids)]:
+        holds = ("held", "copy")
+        known_ids = {i for k, r in record.items() if k[0] not in holds for i in r["ids"]}
+        for key in [k for k in record if k[0] in holds and (k[1] not in listed_ids or k[1] in known_ids)]:
             held = record.pop(key)
             if key[1] not in listed_ids:
-                print(f"NHL: game {pbp.get('id')}: held goal event {key[1]} left the feed after {held['polls']} "
+                what = "held goal" if key[0] == "held" else "goal held as a possible copy,"
+                print(f"NHL: game {pbp.get('id')}: {what} event {key[1]} left the feed after {held['polls']} "
                       f"poll(s), never announced")
 
         position = {id(play): index for index, play in enumerate(pbp.get("plays") or [])}
@@ -416,6 +444,27 @@ class NHLGoalLedgerMixin:
             posted_clock = self._clock_seconds(posted.get("clock"))
             if (posted["scorer"] == scorer and posted["period"] == period and posted_clock is not None
                     and abs(posted_clock - clock) <= self.SAME_GOAL_CLOCK_SECONDS):
+                return other
+        return None
+
+    def _scorer_listed_nearby(self, record, key, goal, listed_ids):
+        """The key of a posted goal of the same team at another running score with this goal's scorer and period,
+        within SAME_SCORER_CLOCK_SECONDS of its clock, that is still listed, or None: possibly the same goal listed
+        again with another clock (2026-12-17: 63 s later, for one poll, #135), possibly the player's second goal."""
+        details = goal.get("details") or {}
+        scorer = details.get("scoringPlayerId")
+        period = (goal.get("periodDescriptor") or {}).get("number")
+        clock = self._clock_seconds(goal.get("timeInPeriod"))
+        if scorer is None or clock is None or key[0] != "score":
+            return None
+        for other, rec in record.items():
+            posted = rec["posted"]
+            if other == key or other[0] != "score" or other[1] != key[1] or rec["retracted"] or posted is None:
+                continue
+            posted_clock = self._clock_seconds(posted.get("clock"))
+            if (posted["scorer"] == scorer and posted["period"] == period and posted_clock is not None
+                    and abs(posted_clock - clock) <= self.SAME_SCORER_CLOCK_SECONDS
+                    and any(i in listed_ids for i in rec["ids"])):
                 return other
         return None
 

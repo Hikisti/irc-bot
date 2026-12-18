@@ -71,6 +71,13 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
                                  r"(?P<n>\d+) poll\(s\), never announced$")),
     ("inserted_announced", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) is still "
                                       r"listed after (?P<n>\d+) poll\(s\) on hold, announcing it$")),
+    ("copy_held", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) has the scorer "
+                             r"and period of goal \((?P<first>.*?)\), which is still listed, holding it up to "
+                             r"(?P<n>\d+) poll\(s\)$")),
+    ("copy_left", re.compile(r"^NHL: game (?P<gid>\d+): goal held as a possible copy, event (?P<event>\d+) left the feed "
+                             r"after (?P<n>\d+) poll\(s\), never announced$")),
+    ("copy_announced", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) is still "
+                                  r"listed after (?P<n>\d+) poll\(s\) held as a possible copy, announcing it$")),
     ("replaced_after_move", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) replaces "
                                        r"goal (?P<label>.+?) by (?P<name>.+?), which moved to \((?P<moved>.*?)\) and left "
                                        r"the feed, not retracting it$")),
@@ -432,6 +439,17 @@ def render(report):
         for e in ev["inserted_left"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: event {e['event']} left after {e['n']} poll(s)")
         for e in ev["inserted_announced"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) announced after the hold")
+    if ev["copy_held"]:
+        out.append(f"  a new goal by the scorer of a listed goal, near its clock, held as a possible copy (#135): "
+                   f"held {len(ev['copy_held'])} time(s), left the feed while held {len(ev['copy_left'])}, "
+                   f"announced after the hold {len(ev['copy_announced'])}")
+        for e in ev["copy_held"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) as event {e['ids']} held, "
+                       f"near ({e['first']})")
+        for e in ev["copy_left"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: event {e['event']} left after {e['n']} poll(s)")
+        for e in ev["copy_announced"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) announced after the hold")
     if ev["replaced_after_move"]:
         out.append(f"  a goal renumbered away and then replaced by a new scorer at its old score, not retracted (#112): "
