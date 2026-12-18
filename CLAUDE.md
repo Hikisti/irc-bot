@@ -226,6 +226,12 @@ Only add a path to its safe list if the bot never reads it.
 - Don't push a live-tracker change (`!liiga`/`!nhl`/`!superpesis`/
   `!ykkospesis`) while a game is being tracked. Ask, or wait until the day's
   games are over.
+- **Keep a deploy fast.** The time from push to restart is part of every
+  fix's cost, most of all on a game day. A change to CI, the tests or the
+  deploy says what it does to that time, and doesn't make it slower without a
+  reason. The suite runs in parallel, so a new test must be safe alongside
+  others (its own temporary files and ports, no shared state). A test that
+  waits on a real clock gets an event or a fake clock where it can.
 - Merging a PR (a Dependabot bump, say) is a push. The server's automatic
   security updates can also restart the bot around 06:00-07:00 UTC; a tracker
   that stops then with no other cause just needs starting again.
