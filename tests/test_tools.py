@@ -604,6 +604,26 @@ class TestStartExtras:
         assert start_extras.main(clock=lambda: self.at(19, 10), launch=launch, dry_run=True) == []
         assert "goal_probe.py 2026-11-19 8 20 from 23:30 UTC" in capsys.readouterr().out
 
+    def test_every_line_is_flushed_so_the_plan_reaches_the_journal_at_once(self, monkeypatch):
+        # Under systemd stdout is a pipe, so unflushed prints stay buffered until the service ends, after the night.
+        runs = [start_extras.Run("goal_probe.py", ("2026-11-19", "8", "20"), self.at(19, 23, 30)),
+                start_extras.Run("liiga_sampler.py", ("2026-11-19", "4"), self.at(19, 23, 30))]
+        monkeypatch.setattr(start_extras, "plan", lambda now, liiga, nhl: runs)
+        monkeypatch.setattr(start_extras, "todays_starts", lambda command: [])
+        monkeypatch.setattr(start_extras, "already_running", lambda script: script == "goal_probe.py")
+        printed = []
+        monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(kwargs))
+
+        class Process:
+            def wait(self):
+                pass
+
+        start_extras.main(clock=lambda: self.at(19, 23, 30), launch=lambda argv, **kwargs: Process())
+        monkeypatch.setattr(start_extras, "plan", lambda now, liiga, nhl: [])
+        start_extras.main(clock=lambda: self.at(20, 10))
+        # Two plan lines, already running, starting, nothing to start today.
+        assert len(printed) == 5 and all(kwargs.get("flush") is True for kwargs in printed)
+
     def test_already_running_asks_pgrep_for_the_script(self, monkeypatch):
         calls = []
         monkeypatch.setattr(start_extras.subprocess, "run",

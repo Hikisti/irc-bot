@@ -82,10 +82,10 @@ def main(clock=lambda: datetime.datetime.now(UTC), sleep=time.sleep, launch=subp
     now = clock()
     runs = plan(now, todays_starts(LiigaCommand()), todays_starts(NHLCommand()))
     if not runs:
-        print(f"extras: nothing to start today ({now:%Y-%m-%d})")
+        print(f"extras: nothing to start today ({now:%Y-%m-%d})", flush=True)
         return []
     for run in runs:
-        print(f"extras: {run.script} {' '.join(run.args)} from {run.start_at:%H:%M} UTC")
+        print(f"extras: {run.script} {' '.join(run.args)} from {run.start_at:%H:%M} UTC", flush=True)
     if dry_run:
         return []
     started = []
@@ -94,9 +94,9 @@ def main(clock=lambda: datetime.datetime.now(UTC), sleep=time.sleep, launch=subp
         if wait > 0:
             sleep(wait)
         if already_running(run.script):
-            print(f"extras: {run.script} is already running, not starting another")
+            print(f"extras: {run.script} is already running, not starting another", flush=True)
             continue
-        print(f"extras: starting {run.script} {' '.join(run.args)}")
+        print(f"extras: starting {run.script} {' '.join(run.args)}", flush=True)
         started.append(launch([sys.executable, os.path.join(TOOLS_DIR, run.script), *run.args],
                               cwd=os.path.dirname(TOOLS_DIR), stdout=subprocess.DEVNULL))
     for process in started:
