@@ -962,6 +962,11 @@ class TestAutoFetch:
         assert auto_fetch.last_fetched(names) == datetime.date(2026, 11, 25)
         assert auto_fetch.last_fetched(["goal_probe_server.log"]) is None
 
+    def test_a_half_fetched_journal_does_not_count(self):
+        """A fetch that stops before fetch_night.sh renames its copies leaves journal_NAME.txt behind."""
+        names = ["journal_2026-12-19.log", "journal_2026-12-20_nhl.txt", "nightcheck_2026-12-20_nhl.txt"]
+        assert auto_fetch.last_fetched(names) == datetime.date(2026, 12, 19)
+
     def test_every_night_goes_in_one_fetch_with_the_flags_once(self):
         a = auto_fetch.Night("2026-11-24", self._at(24, 15, 30), self._at(25, 6), False, True)
         b = auto_fetch.Night("2026-11-25", self._at(25, 15, 30), self._at(26, 6, 30), True, False)

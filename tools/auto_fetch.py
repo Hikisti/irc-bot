@@ -41,7 +41,9 @@ CUTOFF_HOUR = 6  # UTC: an automatic update can restart the bot 06:00-07:00
 MAX_NIGHTS = 7
 # 2026-11-28: the run at wake could not resolve any feed's host name and left the night for the next day's run.
 RETRY_WAIT_SECONDS = 120
-JOURNAL_NAME = re.compile(r"^journal_(\d{4}-\d{2}-\d{2})")
+# Only a .log counts: fetch_night.sh renames its .txt copies to .log once the copy is complete. On 2026-12-21 a
+# fetch stopped half way and left journal_2026-12-20_nhl.txt empty, and the night was never fetched again.
+JOURNAL_NAME = re.compile(r"^journal_(\d{4}-\d{2}-\d{2})[^/]*\.log$")
 
 
 @dataclass(frozen=True)
