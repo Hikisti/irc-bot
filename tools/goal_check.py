@@ -149,16 +149,33 @@ def render(results, unfetched=0):
     return "\n".join(out) + "\n"
 
 
+def pick_game(candidates, first_goal_at):
+    """Of the fetched games between the same two teams (a journal can span two Eastern dates, and on
+    2026-12-19/20 Dallas played at Winnipeg on both), the one that had started by the first posted goal
+    (`(start, pbp)` pairs, start an aware datetime or None): the latest such start. If no start fits,
+    the earliest known start, else the first."""
+    started = [(start, i) for i, (start, _) in enumerate(candidates) if start is not None and start <= first_goal_at]
+    if started:
+        return candidates[max(started)[1]][1]
+    known = [(start, i) for i, (start, _) in enumerate(candidates) if start is not None]
+    return candidates[min(known)[1] if known else 0][1]
+
+
 def check(entries, command):
     """(results, games whose play-by-play could not be fetched) for a parsed journal: the fetching around
     compare(). A posted game that matches no fetched NHL game (a Liiga game) is left out."""
     posted = posted_goals(entries)
     ids = [gid for date in eastern_dates(entries) for gid in (command._fetch_scores(f"{date}") or {})]
     fetched = command._fetch_concurrently(ids, command._fetch_play_by_play)
-    by_teams = {(command._team_name(pbp.get("homeTeam") or {}), command._team_name(pbp.get("awayTeam") or {})): pbp
-                for pbp in fetched.values() if pbp}
-    results = {key: compare(goals, official_goals(command, by_teams[key[1:]]))
-               for key, goals in posted.items() if key[1:] in by_teams}
+    by_teams = {}
+    for pbp in fetched.values():
+        if pbp:
+            teams = (command._team_name(pbp.get("homeTeam") or {}), command._team_name(pbp.get("awayTeam") or {}))
+            by_teams.setdefault(teams, []).append((command._parse_start_dt(pbp.get(command.START_TIME_KEY)), pbp))
+    utc = datetime.timezone.utc
+    results = {key: compare(goals, official_goals(command, pick_game(by_teams[key[1:]],
+                                                                     goals[0]["ts"].replace(tzinfo=utc))))
+               for key, goals in posted.items() if goals and key[1:] in by_teams}
     return results, sum(1 for pbp in fetched.values() if not pbp)
 
 

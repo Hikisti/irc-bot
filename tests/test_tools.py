@@ -1190,6 +1190,34 @@ class TestGoalCheck:
         assert text.endswith("Summary: 1 goal(s) posted in 1 game(s): 0 as official, 1 scorer differs, 1 clock "
                              "differs, 0 no official match; 0 official goal(s) never posted\n")
 
+    def test_the_same_teams_on_two_dates_are_told_apart_by_start_time(self):
+        """2026-12-19/20: a late goal pulled in the next Eastern date, where the same two teams met again; the
+        later game replaced the night's own and every goal of it read as wrong."""
+        from nhl_command import NHLCommand
+        from tests.nhl_test_helpers import goal_play
+        tonight = self._pbp(goal_play(event_id=8, period_number=1, time_in_period="06:04", scoring_player_id=1,
+                                      event_owner_team_id=20, home_score=0, away_score=1))
+        tonight["startTimeUTC"] = "2026-11-27T22:00:00Z"
+        tomorrow = self._pbp(goal_play(event_id=8, period_number=1, time_in_period="09:54", scoring_player_id=2,
+                                       event_owner_team_id=20, home_score=0, away_score=1))
+        tomorrow["startTimeUTC"] = "2026-11-28T22:00:00Z"
+        command = NHLCommand()
+        command._fetch_scores = lambda date: {1: {}, 2: {}}
+        for order in ({2: tomorrow, 1: tonight}, {1: tonight, 2: tomorrow}):
+            command._fetch_concurrently = lambda ids, fn, order=order: order
+            entries = self._entries(self._goal_line(0, 1, "06:04", "1st", self.AWAY, "Alex DeBrincat"))
+            results, _ = goal_check.check(entries, command)
+            rows, never = results[("#nhl.fi", self.HOME, self.AWAY)]
+            assert [r[0] for r in rows] == ["ok"] and never == []
+
+    def test_pick_game_without_a_fitting_start(self):
+        utc = datetime.timezone.utc
+        at = datetime.datetime(2026, 11, 27, 22, tzinfo=utc)
+        later, latest = at + datetime.timedelta(days=1), at + datetime.timedelta(days=2)
+        assert goal_check.pick_game([(latest, "b"), (later, "a")], at) == "a"  # none started yet: the earliest
+        assert goal_check.pick_game([(None, "a"), (None, "b")], at) == "a"
+        assert goal_check.pick_game([(None, "a"), (at, "b")], later) == "b"
+
     def test_a_goal_after_midnight_utc_is_on_the_previous_eastern_date(self):
         entries = self._entries(self._goal_line(0, 1, "01:00", "1st", self.AWAY, "A B"))
         entries[0]["ts"] = datetime.datetime(2026, 11, 28, 3, 0)
