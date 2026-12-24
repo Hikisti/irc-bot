@@ -569,6 +569,21 @@ class TestLevelFinal:
         assert "game 7: event 160 left after 1 poll(s)" in text
         assert "game 7: goal (team 20, 0-3) announced after the hold" in text
 
+    def test_the_bots_own_136_line_round_trips_and_is_reported(self, capsys):
+        from nhl_command import NHLCommand
+        from tests.test_nhl_goal_ledger import TestTwoGoalsInOneRecord
+        nhl, night = NHLCommand(), TestTwoGoalsInOneRecord()
+        record = {}
+        for pbp in night._night(after=1):
+            _, _, record = nhl._resolve_goals(pbp, record)
+        lines = [line("01:51:37", text) for text in capsys.readouterr().out.splitlines()]
+        kinds = [e["kind"] for e in (jr.parse_line(text, YEAR) for text in lines) if e]
+        assert kinds.count("returned_apart") == 1
+        text = jr.render(report(*lines))
+        assert ("another known goal back in the feed at an announced goal's score, kept out of its record (#136): "
+                "1 time(s)") in text
+        assert "game 1: event 21 at (team 20, 1-1) is (displaced, 20)" in text
+
     def test_the_bots_own_95_lines_round_trip_and_are_reported(self, capsys):
         from nhl_command import NHLCommand
         from tests.nhl_test_helpers import goal_play, make_pbp

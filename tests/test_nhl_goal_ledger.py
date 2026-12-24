@@ -1330,3 +1330,106 @@ class TestSameScorerListedAgainAMinuteLater:
                                   time_in_period=f"{s // 60:02}:{s % 60:02}")
         assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), at(edge), {89, 151}) is not None
         assert nhl_command._scorer_listed_nearby(record, ("score", self.AWAY, 0, 3), at(past), {89, 151}) is None
+
+
+class TestTwoGoalsInOneRecord:
+    """Issue #136 (2026-12-20/21, Colorado - Seattle): Seattle's 1-1 goal (Wood, 13:43 of the 1st) left the feed,
+    Seattle's 1-2 goal (Montour, 15:06) was renumbered into its place, and Wood was retracted (#29). About eleven
+    minutes later Wood came back under a new event id, listed at 1-1 in the same poll as Montour's renumbered
+    entry, and was taken into Montour's record. From then on that one record held both goals' ids and was moved
+    between 1-1 and 1-2 on every poll until the FINAL (452 journal lines). Nothing extra went to the channel, but
+    while either goal is listed the shared record never counts as missing."""
+
+    HOME, AWAY = TestRetraction.HOME, TestRetraction.AWAY
+    _pbp, _goal, _run = TestRetraction._pbp, TestRetraction._goal, TestRetraction._run
+    _retractions, _goals = TestRetraction._retractions, TestRetraction._goals
+    MACKINNON, WOOD, MONTOUR = 2, 4, 6
+
+    def _mackinnon(self):
+        return self._goal(10, team=self.HOME, home=1, away=0, scorer=self.MACKINNON, period_number=1,
+                          time_in_period="10:14")
+
+    def _wood(self, event_id=20):
+        return self._goal(event_id, home=1, away=1, scorer=self.WOOD, period_number=1, time_in_period="13:43")
+
+    def _montour(self, away=2):
+        return self._goal(30, home=1, away=away, scorer=self.MONTOUR, period_number=1, time_in_period="15:06")
+
+    def _night(self, after=6):
+        """The feeds at the bot's polls, every 30 s; the journal's timestamps fix the alignment. Wood's entry left
+        about 01:41:06, so it had missed RETRACT_AFTER_MISSING_POLLS polls by the 'gone, waiting' line at
+        01:42:36; Montour's entry was renumbered to 1-1 at 01:42:06 and stayed there for 19 polls, to 01:51:07.
+        At 01:51:37 Wood was back as event 21 at 1-1 next to Montour's 1-1 entry ('listed again as event [21]'),
+        and from 01:52:07 Wood was at 1-1 and Montour at 1-2 again, `after` polls of that here."""
+        m = self._mackinnon()
+        return [self._pbp(m),
+                self._pbp(m, self._wood()),
+                self._pbp(m, self._wood(), self._montour()),
+                self._pbp(m, self._montour()), self._pbp(m, self._montour())] + \
+            [self._pbp(m, self._montour(away=1))] * 19 + \
+            [self._pbp(m, self._wood(21), self._montour(away=1))] + \
+            [self._pbp(m, self._wood(21), self._montour())] * after
+
+    def test_the_night_as_it_happened_stops_moving_the_goals_once_both_are_listed_apart(self, nhl_command, capsys):
+        self._run(nhl_command, self._night())
+        out = capsys.readouterr().out
+        after_return = out[out.index("event 21 listed at (team 20, 1-1)"):]
+        moves = [line for line in after_return.splitlines() if " is now (team" in line]
+        # Montour's entry going back to its own score is the one real move left
+        assert moves == ["NHL: game 1: goal (team 20, 1-1) is now (team 20, 1-2), not announced again"]
+        assert "listed again as event [21]" not in out
+
+    def test_the_returned_goal_is_announced_again_after_the_hold(self, nhl_command):
+        # Kept apart, Wood's entry is the retracted goal back in the feed, which is announced again (as on
+        # 2026-10-06, #29) once its hold as a goal listed before a known one is over. Wood's retraction itself is
+        # #29's (a valid goal away eleven minutes with no reason), not this issue's.
+        lines = self._run(nhl_command, self._night(after=NHLGoalLedgerMixin.INSERTED_GOAL_HOLD_POLLS + 2))
+        goals = self._goals(lines)
+        assert len(goals) == 4 and f"P{self.WOOD} X" in goals[-1] and "1-1" in goals[-1]
+        assert len(self._retractions(lines)) == 1 and f"P{self.WOOD} X" in self._retractions(lines)[0]
+
+    def test_a_goal_taken_away_after_the_return_is_still_retracted(self, nhl_command):
+        # Montour's goal leaves for good after the night's polls, with Wood's entry still listed at 1-1
+        m = self._mackinnon()
+        gone = [self._pbp(m, self._wood(21))] * TestRetraction.NO_REASON_MISSES
+        lines = self._run(nhl_command, self._night() + gone)
+        retractions = self._retractions(lines)
+        assert len(retractions) == 2 and f"P{self.MONTOUR} X" in retractions[-1]
+
+    # -- the rule on its own ------------------------------------------------
+
+    def _record(self, nhl_command):
+        pbp = self._pbp(self._wood(), self._montour(away=1))
+        wood = dict(nhl_command._new_record([20], nhl_command._posted_info(pbp, self._wood())), retracted=True)
+        montour = nhl_command._new_record([30], nhl_command._posted_info(pbp, self._montour()))
+        return {("displaced", 20): wood, ("score", self.AWAY, 1, 1): montour}
+
+    def test_an_entry_with_a_retracted_goals_scorer_period_and_clock_is_that_goal(self, nhl_command):
+        record, key = self._record(nhl_command), ("score", self.AWAY, 1, 1)
+        assert nhl_command._known_as_another_goal(record, key, self._wood(21)) == ("displaced", 20)
+        assert nhl_command._returning_elsewhere(record, key, [self._wood(21), self._montour(away=1)], [30]) == [
+            (self._wood(21), ("displaced", 20))]
+
+    def test_the_records_own_goal_listed_again_is_not_another_goal(self, nhl_command):
+        record, key = self._record(nhl_command), ("score", self.AWAY, 1, 1)
+        copy = self._goal(31, home=1, away=1, scorer=self.MONTOUR, period_number=1, time_in_period="15:06")
+        assert nhl_command._known_as_another_goal(record, key, copy) is None
+        assert nhl_command._returning_elsewhere(record, key, [copy, self._montour(away=1)], [30]) == []
+
+    def test_a_different_clock_or_period_is_not_the_same_goal(self, nhl_command):
+        record, key = self._record(nhl_command), ("score", self.AWAY, 1, 1)
+        seconds = 13 * 60 + 43 + NHLGoalLedgerMixin.SAME_GOAL_CLOCK_SECONDS + 1
+        later = self._goal(21, home=1, away=1, scorer=self.WOOD, period_number=1,
+                           time_in_period=f"{seconds // 60:02}:{seconds % 60:02}")
+        other_period = self._goal(21, home=1, away=1, scorer=self.WOOD, period_number=2, time_in_period="13:43")
+        assert nhl_command._known_as_another_goal(record, key, later) is None
+        assert nhl_command._known_as_another_goal(record, key, other_period) is None
+
+    def test_an_entry_with_no_scorer_or_clock_is_not_matched(self, nhl_command):
+        record, key = self._record(nhl_command), ("score", self.AWAY, 1, 1)
+        no_clock = self._wood(21)
+        no_clock["timeInPeriod"] = None
+        no_scorer = self._wood(21)
+        no_scorer["details"] = dict(no_scorer["details"], scoringPlayerId=None)
+        assert nhl_command._known_as_another_goal(record, key, no_clock) is None
+        assert nhl_command._known_as_another_goal(record, key, no_scorer) is None

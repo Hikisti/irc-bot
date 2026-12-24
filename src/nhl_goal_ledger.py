@@ -166,6 +166,12 @@ class NHLGoalLedgerMixin:
             rec = record.get(key)
             if rec is not None and rec["retracted"]:
                 rec = None  # a retracted goal that returns, or a later goal at this score, is new
+            if rec is not None and rec["ids"] and any(i in rec["ids"] for i in ids):
+                for play, other in self._returning_elsewhere(record, key, plays, rec["ids"]):
+                    print(f"NHL: game {pbp.get('id')}: event {play.get('eventId')} listed at {self._key_text(key)} "
+                          f"has the scorer, period and clock of goal {self._key_text(other)}, not taking it into "
+                          f"this goal's record")
+                    ids.remove(play.get("eventId"))
             if rec is not None and (not ids or not rec["ids"] or any(i in rec["ids"] for i in ids)):
                 # Journal lines so the server log shows when a repeat was ignored.
                 if rec["missing"]:
@@ -264,14 +270,17 @@ class NHLGoalLedgerMixin:
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} is still listed after "
                       f"{self.SAME_SCORER_HOLD_POLLS} poll(s) held as a possible copy, announcing it")
                 record.pop(copy_key, None)
-            replaced = None if seed else self._replaced_after_move(pbp, record, key, listed_ids)
+            # A retracted goal back in the feed is that goal, not a corrected scorer of a goal that left (#136).
+            back = self._known_as_another_goal(record, key, plays[0])
+            returning = back is not None and record[back]["retracted"]
+            replaced = None if seed or returning else self._replaced_after_move(pbp, record, key, listed_ids)
             if replaced is not None:
                 posted = record.pop(replaced)["posted"]
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} replaces goal "
                       f"{posted['label']} by {posted['scorer_name']}, which moved to {self._key_text(replaced)} "
                       f"and left the feed, not retracting it")
-            nearby = None if seed or replaced is not None else self._replaced_nearby(pbp, record, key, plays[0],
-                                                                                    listed_ids)
+            nearby = None if seed or returning or replaced is not None else self._replaced_nearby(
+                pbp, record, key, plays[0], listed_ids)
             if nearby is not None:
                 posted = record.pop(nearby)["posted"]
                 print(f"NHL: game {pbp.get('id')}: goal {self._key_text(key)} as event {ids} replaces goal "
@@ -440,6 +449,40 @@ class NHLGoalLedgerMixin:
         for other, rec in record.items():
             posted = rec["posted"]
             if other == key or other[0] != "score" or other[1] != key[1] or rec["retracted"] or posted is None:
+                continue
+            posted_clock = self._clock_seconds(posted.get("clock"))
+            if (posted["scorer"] == scorer and posted["period"] == period and posted_clock is not None
+                    and abs(posted_clock - clock) <= self.SAME_GOAL_CLOCK_SECONDS):
+                return other
+        return None
+
+    def _returning_elsewhere(self, record, key, plays, known_ids):
+        """[(play, other key)] for the plays at `key` with an event id the record there does not hold, that are
+        another posted goal by scorer, period and clock (_known_as_another_goal)."""
+        pairs = []
+        for play in plays:
+            if play.get("eventId") is None or play.get("eventId") in known_ids:
+                continue
+            other = self._known_as_another_goal(record, key, play)
+            if other is not None:
+                pairs.append((play, other))
+        return pairs
+
+    def _known_as_another_goal(self, record, key, goal):
+        """The key of another posted goal, retracted ones included, with this goal's scorer, period and clock (within
+        SAME_GOAL_CLOCK_SECONDS), or None. An entry like that, listed at the score of the record under `key`, is that
+        other goal back in the feed, not a second listing of the record's goal (2026-12-20: a retracted goal came
+        back at the score of a later goal renumbered into its place, and its id went into the later goal's record,
+        #136)."""
+        details = goal.get("details") or {}
+        scorer = details.get("scoringPlayerId")
+        period = (goal.get("periodDescriptor") or {}).get("number")
+        clock = self._clock_seconds(goal.get("timeInPeriod"))
+        if scorer is None or clock is None:
+            return None
+        for other, rec in record.items():
+            posted = rec["posted"]
+            if other == key or posted is None:
                 continue
             posted_clock = self._clock_seconds(posted.get("clock"))
             if (posted["scorer"] == scorer and posted["period"] == period and posted_clock is not None

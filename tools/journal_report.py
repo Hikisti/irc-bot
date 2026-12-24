@@ -78,6 +78,9 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
                              r"after (?P<n>\d+) poll\(s\), never announced$")),
     ("copy_announced", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) is still "
                                   r"listed after (?P<n>\d+) poll\(s\) held as a possible copy, announcing it$")),
+    ("returned_apart", re.compile(r"^NHL: game (?P<gid>\d+): event (?P<event>\d+) listed at \((?P<key>.*?)\) has the "
+                                  r"scorer, period and clock of goal \((?P<other>.*?)\), not taking it into this "
+                                  r"goal's record$")),
     ("replaced_after_move", re.compile(r"^NHL: game (?P<gid>\d+): goal \((?P<key>.*?)\) as event (?P<ids>\[.*?\]) replaces "
                                        r"goal (?P<label>.+?) by (?P<name>.+?), which moved to \((?P<moved>.*?)\) and left "
                                        r"the feed, not retracting it$")),
@@ -451,6 +454,11 @@ def render(report):
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: event {e['event']} left after {e['n']} poll(s)")
         for e in ev["copy_announced"]:
             out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: goal ({e['key']}) announced after the hold")
+    if ev["returned_apart"]:
+        out.append(f"  another known goal back in the feed at an announced goal's score, kept out of its record (#136): "
+                   f"{len(ev['returned_apart'])} time(s)")
+        for e in ev["returned_apart"]:
+            out.append(f"    {e['ts']:%H:%M:%S} game {e['gid']}: event {e['event']} at ({e['key']}) is ({e['other']})")
     if ev["replaced_after_move"]:
         out.append(f"  a goal renumbered away and then replaced by a new scorer at its old score, not retracted (#112): "
                    f"{len(ev['replaced_after_move'])} time(s)")
