@@ -62,7 +62,7 @@ Heikki for it) holds the server access details and runbook.
     `liiga_final.py` (the FINAL line, its (OT)/(SO), attendance). The ledger
     keeps every announced goal under each identity it has had: event id;
     period, game time and scorer; scorer and running score. A goal that stays
-    out of the feed for four polls is retracted with `NO GOAL:`, without a
+    out of the feed for eight polls (about four minutes) is retracted with `NO GOAL:`, without a
     reason, because the feed gives none.
   - Pesis: event parsing, player names and data fetching mixins;
     `SuperpesisCommand`/`YkkospesisCommand` are thin subclasses.

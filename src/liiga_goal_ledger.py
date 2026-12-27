@@ -13,10 +13,12 @@ class LiigaGoalLedgerMixin:
 
     NO_GOAL_PREFIX = irc_prefix("NO GOAL:", RED)
 
-    # An announced goal is retracted once the feed has not shown it for this many polls in a row (about two
+    # An announced goal is retracted once the feed has not shown it for this many polls in a row (about four
     # minutes at the 30 s poll rate). The feed was seen to drop a goal for one 10 s sample and bring it back
-    # (2026-10-08, 2026-10-23), and a goal taken away never came back (2026-10-20, 2026-10-23).
-    RETRACT_AFTER_MISSING_POLLS = 4
+    # (2026-10-08, 2026-10-23), and a goal taken away never came back (2026-10-20, 2026-10-23). It also
+    # re-creates a valid goal under a new id after 150-160 s out of the feed (2026-12-12, 2026-12-26), which two
+    # minutes retracted as disallowed (#138).
+    RETRACT_AFTER_MISSING_POLLS = 8
 
     # Tags of an event in goalEvents that is not a goal although it has a scorer: "RL0" is a penalty shot that did
     # not score (a scored one is "RL"); it carries the unchanged running score and the team's own goals count
