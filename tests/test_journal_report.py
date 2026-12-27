@@ -783,6 +783,68 @@ class TestLiigaIdentityLine:
         assert "issue #48" not in jr.render(report(GOAL1))
 
 
+class TestLiigaGoalBackLate:
+    """Issue #138: a Liiga goal that comes back into the feed after the old 4-poll wait without being retracted is
+    the longer wait at work; the report pairs the `announced goals missing from the feed` lines to find it."""
+
+    @staticmethod
+    def missing(time, before, after, gid=2701567, team="Sport"):
+        return line(time, f"Liiga: game {gid}: {team}: announced goals missing from the feed {before} -> {after}")
+
+    def test_the_2026_12_26_return_would_be_listed_with_its_gap(self):
+        r = report(self.missing("16:06:35", 0, 1), self.missing("16:09:05", 1, 0))
+        ((went, back, gid, team, seconds),) = r["liiga_back_late"]
+        assert (f"{went:%H:%M:%S}", f"{back:%H:%M:%S}", gid, team, seconds) == ("16:06:35", "16:09:05", "2701567",
+                                                                               "Sport", 150)
+        text = jr.render(r)
+        assert "goals back in the feed after the old wait, not retracted (#138): 1" in text
+        assert "game 2701567 Sport: out 16:06:35, back 16:09:05, 150 s" in text
+
+    def test_a_short_dip_is_not_listed(self):
+        r = report(self.missing("16:06:35", 0, 1), self.missing("16:07:05", 1, 0))
+        assert r["liiga_back_late"] == []
+        assert "not retracted (#138): 0" in jr.render(r)
+
+    def test_back_on_the_fifth_poll_counts_and_on_the_fourth_does_not(self):
+        assert len(report(self.missing("16:00:00", 0, 1), self.missing("16:02:00", 1, 0))["liiga_back_late"]) == 1
+        assert report(self.missing("16:00:00", 0, 1), self.missing("16:01:30", 1, 0))["liiga_back_late"] == []
+
+    def test_a_retracted_goal_leaves_no_fall_so_nothing_is_listed(self):
+        # the retraction lowers the count without a line: the rise stays open
+        assert report(self.missing("16:06:35", 0, 1))["liiga_back_late"] == []
+
+    def test_two_goals_out_at_once_pair_with_the_earliest_miss(self):
+        r = report(self.missing("16:00:00", 0, 1), self.missing("16:00:30", 1, 2),
+                   self.missing("16:01:00", 2, 1), self.missing("16:03:00", 1, 0))
+        assert [(f"{w:%H:%M:%S}", s) for w, _, _, _, s in r["liiga_back_late"]] == [("16:00:30", 150)]
+
+    def test_games_and_teams_are_kept_apart(self):
+        r = report(self.missing("16:00:00", 0, 1, team="Sport"), self.missing("16:03:00", 1, 0, team="Lukko"),
+                   self.missing("16:00:00", 0, 1, gid=1), self.missing("16:03:00", 1, 0, gid=2))
+        assert r["liiga_back_late"] == []
+
+    def test_the_bots_own_lines_round_trip(self, capsys):
+        from liiga_command import LiigaCommand
+        from tests.test_liiga_command import goal_event, make_game
+        liiga = LiigaCommand()
+        goal = goal_event(period=1, game_time=420, home_score=1, away_score=0, event_id=32)
+        polls = ([make_game(home_goals=[]), make_game(home_goals=[goal])]
+                 + [make_game(home_goals=[])] * (liiga.RETRACT_AFTER_MISSING_POLLS - 1)
+                 + [make_game(home_goals=[dict(goal, eventId=117)])])
+        journal, state = [], None
+        for n, game in enumerate(polls):
+            now = liiga._snapshot(game, state)
+            if state is not None:
+                liiga._log_missing_goals(7, game, state, now)
+                liiga._retract_gone_goals(MagicMock(), "#chan", game, now)
+                journal += [line(f"16:{n // 2:02d}:{n % 2 * 30:02d}", text) for text in capsys.readouterr().out.splitlines()]
+            state = now
+        assert "retracting goal" not in "\n".join(journal)
+        ((_, _, gid, team, seconds),) = report(*journal)["liiga_back_late"]
+        assert (gid, team) == ("7", "HIFK")
+        assert seconds == 30 * (liiga.RETRACT_AFTER_MISSING_POLLS - 1) >= jr.LIIGA_OLD_WAIT_SECONDS
+
+
 class TestRoundTrip:
     """The bot's own message builders feed the parser, so a reworded message fails here."""
 

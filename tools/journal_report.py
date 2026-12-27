@@ -20,7 +20,7 @@ midnight. NHL and Liiga lines are covered; the Pesis trackers' lines are not.
 """
 import re
 import sys
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime
 
 LINE = re.compile(r"^(?P<mon>[A-Z][a-z]{2}) +(?P<day>\d{1,2}) (?P<time>\d\d:\d\d:\d\d) \S+ [^\s:\[]+(?:\[\d+\])?: (?P<msg>.*)$")
@@ -121,6 +121,10 @@ PRINTS = (  # the bot's own journal lines (not IRC traffic): kind, pattern
 )
 ERRORISH = re.compile(r"(?i)\b(?:error|failed|traceback|SEND REFUSED)\b")
 FOUND_MATCH_SECONDS = 3  # a "found N s after the FINAL line" line belongs to the FINAL posted N s earlier, +-3 s
+# The Liiga tracker retracted a goal on its 4th poll without it until #138 (2026-12-27), so a goal back on the
+# 5th poll or later, 120 s after the first miss at the 30 s poll (less a little for timing), would have been
+# retracted as disallowed then: such a return is what the longer wait is for.
+LIIGA_OLD_WAIT_SECONDS = 110
 
 
 def strip_irc(text):
@@ -256,7 +260,30 @@ def build_report(entries):
     for e in events["error"]:
         anomalies.append(f"{e['ts']:%b %d %H:%M:%S}: {e['text']}")
     return {"games": games, "events": events, "anomalies": anomalies,
+            "liiga_back_late": liiga_goals_back_late(events["liiga_missing"]),
             "span": (entries[0]["ts"], entries[-1]["ts"]) if entries else None}
+
+
+def liiga_goals_back_late(missing, min_seconds=LIIGA_OLD_WAIT_SECONDS):
+    """[(went, back, gid, team, seconds)] for each announced Liiga goal that came back into the feed at least
+    `min_seconds` after it left, from the `announced goals missing from the feed` lines. A retraction lowers the
+    count without a line, so a logged fall is always a goal back, never one taken away; each one is paired with
+    the earliest open miss of its game and team."""
+    open_misses = defaultdict(deque)
+    found = []
+    for e in missing:
+        key = (e["gid"], e["team"])
+        before, after = int(e["before"]), int(e["after"])
+        for _ in range(after - before):
+            open_misses[key].append(e["ts"])
+        for _ in range(before - after):
+            if not open_misses[key]:
+                break
+            went = open_misses[key].popleft()
+            seconds = int((e["ts"] - went).total_seconds())
+            if seconds >= min_seconds:
+                found.append((went, e["ts"], e["gid"], e["team"], seconds))
+    return found
 
 
 def _split_results(events):
@@ -381,17 +408,21 @@ def render(report):
                f", listed twice: {len(ev['listed_again'])}, renumbered: {len(ev['renumbered'])}"
                f", broken-feed polls not counted: {len(ev['guard'])}")
     out.append(f"  goals retracted: {len(ev['retract'])}")
+    for e in ev["retract"]:
+        out.append(f"    {e['ts']:%H:%M:%S} {e['label']} by {e['name']} in {e['channel']}")
     if ev["liiga_missing"]:
         out.append(f"  Liiga: announced goals missing from the feed (a dip, or a goal taken away): {len(ev['liiga_missing'])} change(s)")
         for e in ev["liiga_missing"]:
             out.append(f"    {e['ts']:%H:%M:%S} {e['team']}: {e['before']} -> {e['after']}")
+        late = report["liiga_back_late"]
+        out.append(f"  Liiga: goals back in the feed after the old wait, not retracted (#138): {len(late)}")
+        for went, back, gid, team, seconds in late:
+            out.append(f"    game {gid} {team}: out {went:%H:%M:%S}, back {back:%H:%M:%S}, {seconds} s")
     if ev["liiga_identity"]:
         out.append(f"  Liiga: a goal's eventId changed or appeared, the goal still recognised (issue #48): "
                    f"{len(ev['liiga_identity'])} change(s)")
         for e in ev["liiga_identity"]:
             out.append(f"    {e['ts']:%H:%M:%S} {e['team']}: eventId {e['what']}: {e['change']} ({e['at']})")
-    for e in ev["retract"]:
-        out.append(f"    {e['ts']:%H:%M:%S} {e['label']} by {e['name']} in {e['channel']}")
     if ev["queue_dropped"]:
         by_channel = defaultdict(int)
         for e in ev["queue_dropped"]:
